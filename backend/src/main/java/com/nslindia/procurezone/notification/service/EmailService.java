@@ -143,7 +143,7 @@ public class EmailService {
                 .subject(subject)
                 .body(body)
                 .templateCode(templateCode)
-                .isHtml("HTML".equalsIgnoreCase(template.getType()))
+                .isHtml(isHtmlTemplate(template))
                 .build();
 
         if (toAddresses != null) {
@@ -323,6 +323,14 @@ public class EmailService {
         }
     }
 
+    /**
+     * HTML if the template's is_html flag is set (how V47/V60 seed every workflow template:
+     * template_type='NOTIFICATION', is_html=1) or its type is literally "HTML" (previous rule, kept).
+     * Previously only the type was checked, so every workflow mail would have gone out as raw markup.
+     */
+    private boolean isHtmlTemplate(EmailTemplate template) {
+        return Boolean.TRUE.equals(template.getIsHtml()) || "HTML".equalsIgnoreCase(template.getType());
+    }
 
     /**
      * Retry failed emails
@@ -560,7 +568,7 @@ public class EmailService {
                 .subject(subject)
                 .body(body)
                 .templateCode(templateCode)
-                .isHtml("HTML".equalsIgnoreCase(template.getType()))
+                .isHtml(isHtmlTemplate(template))
                 .build();
 
         for (String recipient : recipients) {
