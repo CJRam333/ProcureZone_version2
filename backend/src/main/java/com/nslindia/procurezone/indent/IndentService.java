@@ -132,6 +132,38 @@ public class IndentService {
                 return "In Progress"; // true fallback — should now be extremely rare
         }
 
+        /**
+         * Display status shown for an indent: {@link #deriveDisplayStatus} plus ONE refinement
+         * (2026-10-16). When the RM stage was auto-approved by the raiser THEMSELVES — the Supervisor
+         * bypass in submitIndent sets approvedBy = the submitting Supervisor — "RM Approved" is
+         * misleading (no RM acted; the indent is waiting for the HOD), so it reads
+         * "Pending HOD Approval". Decided from the data (approver == raiser), not from who is viewing,
+         * so the same indent shows the same status on every screen, export and report.
+         * Every other state returns exactly what deriveDisplayStatus returns.
+         */
+        static String displayStatusFor(Indent indent) {
+                Integer approvedId = indent.getApprovedStatus() != null ? indent.getApprovedStatus().getId() : null;
+                Integer finalId = indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null;
+                Integer procurementId = indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null;
+                String label = deriveDisplayStatus(approvedId, finalId, procurementId);
+                if ("RM Approved".equals(label) && approvedId != null && approvedId == 3
+                                && isRmStageSelfApproved(indent)) {
+                        return "Pending HOD Approval";
+                }
+                return label;
+        }
+
+        /** True when the L1 (RM) approver is the indent's own creator/requestor (auto self-approval). */
+        private static boolean isRmStageSelfApproved(Indent indent) {
+                Employee approver = indent.getApprovedBy();
+                if (approver == null || approver.getEmployeeNumber() == null) {
+                        return false;
+                }
+                Integer approverNo = approver.getEmployeeNumber();
+                return (indent.getCreatedBy() != null && approverNo.equals(indent.getCreatedBy().getEmployeeNumber()))
+                                || (indent.getEmployee() != null && approverNo.equals(indent.getEmployee().getEmployeeNumber()));
+        }
+
         private final IndentRepository indentRepository;
         private final IndentDetailRepository indentDetailRepository;
         private final EmployeeRepository employeeRepository;
@@ -2245,10 +2277,7 @@ public class IndentService {
                                 resolveStatusLabel(indent.getProcurementStatus()),
                                 indent.getLastModifiedDate(),
                                 indent.getLastModifiedBy(),
-                                deriveDisplayStatus(
-                                        indent.getApprovedStatus() != null ? indent.getApprovedStatus().getId() : null,
-                                        indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null,
-                                        indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null),
+                                displayStatusFor(indent),
                                 detailResponses);
         }
 
@@ -2376,10 +2405,7 @@ public class IndentService {
                                 indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null,
                                 indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null,
                                 indent.getDetails().size(),
-                                deriveDisplayStatus(
-                                        indent.getApprovedStatus() != null ? indent.getApprovedStatus().getId() : null,
-                                        indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null,
-                                        indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null),
+                                displayStatusFor(indent),
                                 indent.getLastModifiedDate(),
                                 indent.getDetails().stream()
                                         .map(d -> new IndentListResponse.ItemSummary(

@@ -14,6 +14,7 @@ export const INDENT_STATUS_COLORS: Record<string, string> = {
   'Pending RM Approval':  'warning',      // amber (approvedStatus=1) — same stage as Pending
   'In Procurement':       'indigo',       // legacy finalStatus=5 edge — shares indigo with plant-only DEO Approved (never co-occur)
   'RM Approved':          'info',         // light blue
+  'Pending HOD Approval': 'info',         // light blue — same stage as RM Approved (3,1): RM stage was self-approved by the raising Supervisor, awaiting HOD
   'RM Rejected':          'danger',       // red
   'Dept. Head Approved':  'primary',      // blue
   'Dept. Head Rejected':  'maroon',       // dark red — distinct from RM Rejected
