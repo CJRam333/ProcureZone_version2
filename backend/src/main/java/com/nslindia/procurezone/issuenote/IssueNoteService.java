@@ -1187,7 +1187,7 @@ public class IssueNoteService {
             }
         } catch (Exception e) {
             log.error("Error sending {} for issue note {}: {}", templateCode,
-                    issueNote.getIssueNoteNumber(), e.getMessage());
+                    issueNote.getIssueNoteNumber(), e.getMessage(), e);
         }
     }
 }

@@ -916,7 +916,7 @@ public class POService {
             }
         } catch (Exception e) {
             // Don't fail the PO send if email fails - just log the error
-            log.error("Error sending email notification for PO {}: {}", po.getPoNumber(), e.getMessage());
+            log.error("Error sending email notification for PO {}: {}", po.getPoNumber(), e.getMessage(), e);
         }
     }
 

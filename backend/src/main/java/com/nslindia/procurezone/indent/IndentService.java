@@ -728,7 +728,7 @@ public class IndentService {
                         }
                 } catch (Exception e) {
                         logger.error("Error sending cancellation notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1407,7 +1407,7 @@ public class IndentService {
                         emailService.sendEmailFromTemplate("INDENT_L1_APPROVED", variables, deptHeadEmail, cc);
                 } catch (Exception e) {
                         logger.error("Error sending L1 approval notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1456,7 +1456,7 @@ public class IndentService {
                                         procurementEmails, cc, attachments);
                 } catch (Exception e) {
                         logger.error("Error sending L2 approval notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1484,7 +1484,7 @@ public class IndentService {
                         emailService.sendEmailFromTemplate("INDENT_L1_REJECTED", variables, indentCreator.getEmail());
                 } catch (Exception e) {
                         logger.error("Error sending L1 rejection notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1515,7 +1515,7 @@ public class IndentService {
                         emailService.sendEmailFromTemplate("INDENT_L2_REJECTED", variables, indentCreator.getEmail(), cc);
                 } catch (Exception e) {
                         logger.error("Error sending L2 rejection notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1564,7 +1564,7 @@ public class IndentService {
                         emailService.sendEmailFromTemplate("INDENT_CREATED", variables, primary, null);
                 } catch (Exception e) {
                         logger.error("Error sending submitted notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 
@@ -1606,7 +1606,7 @@ public class IndentService {
                                         creator.getEmail(), null);
                 } catch (Exception e) {
                         logger.error("Error sending procurement-status notification for indent {}: {}",
-                                        indent.getIndentNumber(), e.getMessage());
+                                        indent.getIndentNumber(), e.getMessage(), e);
                 }
         }
 

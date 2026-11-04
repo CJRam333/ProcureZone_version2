@@ -13,6 +13,7 @@ import com.nslindia.procurezone.notification.model.EmailLog;
 import com.nslindia.procurezone.notification.model.EmailTemplate;
 import com.nslindia.procurezone.notification.repository.EmailLogRepository;
 import com.nslindia.procurezone.notification.repository.EmailTemplateRepository;
+import jakarta.annotation.PostConstruct;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -29,6 +31,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,12 +60,35 @@ public class EmailService {
     private String fromAddress;
 
     /**
+     * SMTP socket timeouts. JavaMail's defaults are INFINITE, so an unreachable/blackholed relay would
+     * hang the calling request thread (inside its business transaction) indefinitely. putIfAbsent:
+     * an explicit spring.mail.properties.mail.smtp.* value in the deployed config still wins.
+     * Also logs the effective relay once at startup, because the deployed mail config lives outside
+     * the repo (/opt/procurezone/application-prod.yml) and was otherwise invisible.
+     */
+    @PostConstruct
+    void applySmtpTimeoutDefaults() {
+        if (mailSender instanceof JavaMailSenderImpl impl) {
+            Properties props = impl.getJavaMailProperties();
+            props.putIfAbsent("mail.smtp.connectiontimeout", "5000");
+            props.putIfAbsent("mail.smtp.timeout", "10000");
+            props.putIfAbsent("mail.smtp.writetimeout", "10000");
+            log.info("Email sender: host={} port={} from={} connectTimeout={}ms readTimeout={}ms writeTimeout={}ms",
+                    impl.getHost(), impl.getPort(), fromAddress,
+                    props.get("mail.smtp.connectiontimeout"), props.get("mail.smtp.timeout"),
+                    props.get("mail.smtp.writetimeout"));
+        }
+    }
+
+    /**
      * Send email using template code
      */
-    // REQUIRES_NEW: email notification + audit-log write run in their own transaction so a
-    // logging/mail failure can NEVER mark a caller's business transaction (e.g. issue note
-    // creation) rollback-only. Callers already swallow the propagated exception.
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    // NOT_SUPPORTED (was REQUIRES_NEW): the caller's business transaction is still SUSPENDED, so a
+    // logging/mail failure can NEVER mark it rollback-only — same guarantee as before. But each
+    // tbl_email_log write now commits on its own, so a failed audit INSERT can no longer poison the
+    // email's own transaction (rollback-only → UnexpectedRollbackException after a successful send),
+    // and no extra DB connection is held open during the SMTP conversation.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
             String toAddress) {
         return sendEmailFromTemplate(templateCode, variables,
@@ -71,9 +97,9 @@ public class EmailService {
 
     /**
      * Overload: a single primary recipient plus an optional CC list (workflow "route to next
-     * actor, CC previous actor" model). REQUIRES_NEW isolation is preserved.
+     * actor, CC previous actor" model). Caller-transaction isolation is preserved (NOT_SUPPORTED).
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
             String toAddress, List<String> ccAddresses) {
         return sendEmailFromTemplate(templateCode, variables,
@@ -84,15 +110,31 @@ public class EmailService {
      * Canonical template send: multiple primary recipients + optional CC list + optional
      * attachments (e.g. an indent PDF on the final-approval → Procurement mail).
      *
-     * REQUIRES_NEW is preserved here too: this method resolves+renders the template and delegates
-     * to {@link #sendEmail(EmailRequest)}, which owns the log row and the actual send. A mail or
-     * log failure returns false and can NEVER roll back the caller's business transaction.
+     * Caller-transaction isolation is preserved here too (NOT_SUPPORTED): this method resolves+renders
+     * the template and delegates to {@link #sendEmail(EmailRequest)}, which owns the log row and the
+     * actual send. A mail or log failure returns false and can NEVER roll back the caller's business
+     * transaction. A missing template is now logged at ERROR and recorded as a FAILED tbl_email_log
+     * row (it previously threw before any log row existed, so it left no trace in the DB).
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
             List<String> toAddresses, List<String> ccAddresses, List<EmailAttachment> attachments) {
-        EmailTemplate template = emailTemplateRepository.findByCode(templateCode)
-                .orElseThrow(() -> new IllegalArgumentException("Email template not found: " + templateCode));
+        EmailTemplate template = emailTemplateRepository.findByCode(templateCode).orElse(null);
+        if (template == null) {
+            String error = "Email template not found: " + templateCode;
+            log.error("[EMAIL] {} — email to {} (cc {}) NOT sent", error, toAddresses, ccAddresses);
+            persistLogSafely(EmailLog.builder()
+                    .toAddress(toAddresses != null ? String.join(", ", toAddresses) : "")
+                    .ccAddress(ccAddresses != null ? String.join(", ", ccAddresses) : null)
+                    .subject("(not sent - template " + templateCode + " missing)")
+                    .templateCode(templateCode)
+                    .status("FAILED")
+                    .errorMessage(error)
+                    .sentDate(LocalDateTime.now())
+                    .triggeredBy("SYSTEM")
+                    .build());
+            return false;
+        }
 
         String subject = replacePlaceholders(template.getSubject(), variables);
         String body = replacePlaceholders(template.getBody(), variables);
@@ -134,17 +176,15 @@ public class EmailService {
     /**
      * Send email with multiple recipients and attachments
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean sendEmail(EmailRequest request) {
-        EmailLog emailLog = null;
+        // Audit row first (PENDING) — but a failure to WRITE the audit row must never stop the email
+        // itself. That is exactly how every workflow mail silently died: the tbl_email_log INSERT
+        // threw ("Unknown column ..."), the send below was never reached, and the catch then re-ran
+        // the same failing save. persistLogSafely never throws; null means "not recorded in DB".
+        EmailLog emailLog = request.isLogEmail() ? persistLogSafely(createEmailLog(request)) : null;
 
         try {
-            // Create email log entry
-            if (request.isLogEmail()) {
-                emailLog = createEmailLog(request);
-                emailLogRepository.save(emailLog);
-            }
-
             // Create MIME message
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -187,35 +227,22 @@ public class EmailService {
             mailSender.send(message);
 
             // Update log as sent
-            if (emailLog != null) {
-                emailLog.setStatus("SENT");
-                emailLog.setSentDate(LocalDateTime.now());
-                emailLogRepository.save(emailLog);
-            }
+            markSent(emailLog, request);
 
             log.info("Email sent successfully to: {}", request.getTo());
             return true;
 
         } catch (MessagingException e) {
-            log.error("Failed to send email: {}", e.getMessage(), e);
-
-            // Update log as failed
-            if (emailLog != null) {
-                emailLog.setStatus("FAILED");
-                emailLog.setErrorMessage(e.getMessage());
-                emailLogRepository.save(emailLog);
-            }
-
+            log.error("Failed to send email [template={} to={} cc={} subject='{}']: {}",
+                    request.getTemplateCode(), request.getTo(), request.getCc(), request.getSubject(),
+                    e.getMessage(), e);
+            updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         } catch (Exception e) {
-            log.error("Unexpected error sending email: {}", e.getMessage(), e);
-
-            if (emailLog != null) {
-                emailLog.setStatus("FAILED");
-                emailLog.setErrorMessage(e.getMessage());
-                emailLogRepository.save(emailLog);
-            }
-
+            log.error("Unexpected error sending email [template={} to={} cc={} subject='{}']: {}",
+                    request.getTemplateCode(), request.getTo(), request.getCc(), request.getSubject(),
+                    e.getMessage(), e);
+            updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         }
     }
@@ -251,16 +278,51 @@ public class EmailService {
      */
     private EmailLog createEmailLog(EmailRequest request) {
         return EmailLog.builder()
-                .toAddress(request.getTo() != null ? String.join(", ", request.getTo()) : null)
+                // "" not null: log_to is NOT NULL, so a recipient-less request must still be recordable
+                // as FAILED instead of failing its own audit insert.
+                .toAddress(request.getTo() != null ? String.join(", ", request.getTo()) : "")
                 .ccAddress(request.getCc() != null ? String.join(", ", request.getCc()) : null)
                 .bccAddress(request.getBcc() != null ? String.join(", ", request.getBcc()) : null)
                 .subject(request.getSubject())
                 .body(request.getBody())
                 .templateCode(request.getTemplateCode())
                 .status("PENDING")
+                // log_sent_date is NOT NULL with no default (V20/V21: "Timestamp when email was
+                // sent/attempted"), so the PENDING row records the attempt time; markSent overwrites it.
+                .sentDate(LocalDateTime.now())
                 .triggeredBy("SYSTEM")
                 .build();
     }
+
+    /**
+     * Saves a tbl_email_log row WITHOUT ever throwing. Returns the saved entity, or null if the audit
+     * write failed — in which case the full email record is written to the application log file
+     * (app.log) at ERROR with the stack trace, so a broken audit table can never hide an email outcome.
+     */
+    private EmailLog persistLogSafely(EmailLog emailLog) {
+        try {
+            return emailLogRepository.save(emailLog);
+        } catch (Exception e) {
+            log.error("[EMAIL-AUDIT] tbl_email_log write FAILED — recording here instead: status={} template={} "
+                            + "to={} cc={} subject='{}' error='{}'. Cause: {}",
+                    emailLog.getStatus(), emailLog.getTemplateCode(), emailLog.getToAddress(),
+                    emailLog.getCcAddress(), emailLog.getSubject(), emailLog.getErrorMessage(), e.getMessage(), e);
+            return null;
+        }
+    }
+
+    /** Marks the audit row SENT; if DB logging is broken (row is null) records the success in app.log. */
+    private void markSent(EmailLog emailLog, EmailRequest request) {
+        if (emailLog != null) {
+            emailLog.setStatus("SENT");
+            emailLog.setSentDate(LocalDateTime.now());
+            persistLogSafely(emailLog);
+        } else if (request.isLogEmail()) {
+            log.warn("[EMAIL-AUDIT] SENT but not recorded in tbl_email_log: template={} to={} cc={} subject='{}'",
+                    request.getTemplateCode(), request.getTo(), request.getCc(), request.getSubject());
+        }
+    }
+
 
     /**
      * Retry failed emails
@@ -521,14 +583,10 @@ public class EmailService {
      * self-invocation issues
      */
     private boolean sendEmailInternal(EmailRequest request) {
-        EmailLog emailLog = null;
+        // Same rule as sendEmail: a failed audit write must never block the send.
+        EmailLog emailLog = request.isLogEmail() ? persistLogSafely(createEmailLog(request)) : null;
 
         try {
-            if (request.isLogEmail()) {
-                emailLog = createEmailLog(request);
-                emailLogRepository.save(emailLog);
-            }
-
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
@@ -563,31 +621,30 @@ public class EmailService {
 
             mailSender.send(message);
 
-            if (emailLog != null) {
-                emailLog.setStatus("SENT");
-                emailLog.setSentDate(LocalDateTime.now());
-                emailLogRepository.save(emailLog);
-            }
+            markSent(emailLog, request);
 
             log.info("Email sent successfully to: {}", request.getTo());
             return true;
 
         } catch (MessagingException e) {
-            log.error("Failed to send email: {}", e.getMessage(), e);
+            log.error("Failed to send email [template={} to={} subject='{}']: {}",
+                    request.getTemplateCode(), request.getTo(), request.getSubject(), e.getMessage(), e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         } catch (Exception e) {
-            log.error("Unexpected error sending email: {}", e.getMessage(), e);
+            log.error("Unexpected error sending email [template={} to={} subject='{}']: {}",
+                    request.getTemplateCode(), request.getTo(), request.getSubject(), e.getMessage(), e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         }
     }
 
+    /** Marks the audit row FAILED. Never throws (the failure itself is already logged by the caller). */
     private void updateEmailLogAsFailed(EmailLog emailLog, String errorMessage) {
         if (emailLog != null) {
             emailLog.setStatus("FAILED");
             emailLog.setErrorMessage(errorMessage);
-            emailLogRepository.save(emailLog);
+            persistLogSafely(emailLog);
         }
     }
 
