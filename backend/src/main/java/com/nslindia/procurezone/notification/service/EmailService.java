@@ -59,15 +59,46 @@ public class EmailService {
     @Value("${app.mail.from:ezone@nslgroup.co.in}")
     private String fromAddress;
 
+    // ---- Recipient redirect (test / UAT safety) --------------------------------------------------
+    // DEFAULT ON, fail-closed. While enabled, EVERY outgoing mail goes only to the redirect list; the
+    // real To/CC/BCC are dropped from the wire and kept only in tbl_email_log. Enabled + empty list =
+    // nothing is sent. The ONLY way to reach real recipients is an explicit MAIL_REDIRECT_ENABLED=false.
+    // The env var is read directly as the fallback (not via a yml mapping) so it works on a server whose
+    // out-of-repo config files know nothing about this feature. Raw strings, parsed below, so a typo such
+    // as "flase" leaves the redirect ON instead of failing startup or silently turning it off.
+    @Value("${app.mail.redirect.enabled:${MAIL_REDIRECT_ENABLED:true}}")
+    private String redirectEnabledRaw;
+
+    @Value("${app.mail.redirect.to:${MAIL_REDIRECT_TO:}}")
+    private String redirectToRaw;
+
+    /** Tag written to tbl_email_log.log_triggered_by so redirected rows are distinguishable in SQL. */
+    private static final String TRIGGERED_BY_REDIRECTED = "SYSTEM [REDIRECTED]";
+    private static final String TRIGGERED_BY_REDIRECT_BLOCKED = "SYSTEM [REDIRECT-BLOCKED]";
+
+    /**
+     * EmailLogRepository.findFailedEmailsForRetry only picks up FAILED rows with retryCount &lt; 3.
+     * A row blocked by the redirect policy is set to this value so that, if redirect is later switched
+     * off, a retry can never deliver an old test mail to its real recipients.
+     */
+    private static final int RETRY_LIMIT_REACHED = 3;
+
+    /** What actually goes on the wire for one request (after the redirect policy has been applied). */
+    private record Delivery(List<String> to, List<String> cc, List<String> bcc, String subject,
+            boolean redirected, boolean blocked) {
+    }
+
     /**
      * SMTP socket timeouts. JavaMail's defaults are INFINITE, so an unreachable/blackholed relay would
      * hang the calling request thread (inside its business transaction) indefinitely. putIfAbsent:
      * an explicit spring.mail.properties.mail.smtp.* value in the deployed config still wins.
      * Also logs the effective relay once at startup, because the deployed mail config lives outside
-     * the repo (/opt/procurezone/application-prod.yml) and was otherwise invisible.
+     * the repo (/opt/procurezone/application-prod.yml) and was otherwise invisible, and the state of
+     * the recipient redirect (WARN, so it is always visible in app.log).
      */
     @PostConstruct
     void applySmtpTimeoutDefaults() {
+        logRedirectPolicyAtStartup();
         if (mailSender instanceof JavaMailSenderImpl impl) {
             Properties props = impl.getJavaMailProperties();
             props.putIfAbsent("mail.smtp.connectiontimeout", "5000");
@@ -78,6 +109,82 @@ public class EmailService {
                     props.get("mail.smtp.connectiontimeout"), props.get("mail.smtp.timeout"),
                     props.get("mail.smtp.writetimeout"));
         }
+    }
+
+    /** Redirect is ON unless the value is literally "false" (case/space-insensitive). Anything else = ON. */
+    static boolean isRedirectEnabled(String raw) {
+        return raw == null || !"false".equalsIgnoreCase(raw.trim());
+    }
+
+    /** Splits a comma/semicolon separated address list; blanks dropped. Never returns null. */
+    static List<String> parseAddressList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(raw.split("[,;]"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private void logRedirectPolicyAtStartup() {
+        List<String> redirectTo = parseAddressList(redirectToRaw);
+        if (!isRedirectEnabled(redirectEnabledRaw)) {
+            log.warn("[EMAIL-REDIRECT] DISABLED (MAIL_REDIRECT_ENABLED=false) - mail is sent to the REAL "
+                    + "recipients.");
+        } else if (redirectTo.isEmpty()) {
+            log.warn("[EMAIL-REDIRECT] ENABLED but MAIL_REDIRECT_TO is empty - ALL outgoing mail is BLOCKED "
+                    + "(fail-closed) and recorded as FAILED 'blocked by redirect policy'. Set MAIL_REDIRECT_TO "
+                    + "to a test inbox to receive redirected mail.");
+        } else {
+            log.warn("[EMAIL-REDIRECT] ENABLED - ALL outgoing mail is redirected to {}; real To/CC/BCC are "
+                    + "NOT sent (they are kept in tbl_email_log). Set MAIL_REDIRECT_ENABLED=false to send to "
+                    + "real recipients.", redirectTo);
+        }
+    }
+
+    /**
+     * Applies the redirect policy to one request. Pure decision + one log line; never throws.
+     * <ul>
+     *   <li>disabled: the request's own To/CC/BCC/subject, unchanged;</li>
+     *   <li>enabled + empty list: blocked (caller must not send);</li>
+     *   <li>enabled + list: To = list, CC/BCC dropped, subject prefixed "[TEST -> to: x; cc: y] ".
+     *       A request that had NO To stays without one, so the normal "At least one TO recipient is
+     *       required" failure still fires instead of being masked by the redirect.</li>
+     * </ul>
+     */
+    private Delivery resolveDelivery(EmailRequest request) {
+        if (!isRedirectEnabled(redirectEnabledRaw)) {
+            return new Delivery(request.getTo(), request.getCc(), request.getBcc(), request.getSubject(),
+                    false, false);
+        }
+        List<String> redirectTo = parseAddressList(redirectToRaw);
+        if (redirectTo.isEmpty()) {
+            return new Delivery(null, null, null, request.getSubject(), false, true);
+        }
+        boolean hasTo = request.getTo() != null && !request.getTo().isEmpty();
+        String realTo = hasTo ? String.join(", ", request.getTo()) : "-";
+        String realCc = request.getCc() != null && !request.getCc().isEmpty()
+                ? String.join(", ", request.getCc()) : "-";
+        String subject = ("[TEST -> to: " + realTo + "; cc: " + realCc + "] "
+                + (request.getSubject() != null ? request.getSubject() : "")).replaceAll("[\\r\\n]+", " ");
+        log.info("[EMAIL-REDIRECT] template={} real to={} cc={} bcc={} -> redirected to {}",
+                request.getTemplateCode(), request.getTo(), request.getCc(), request.getBcc(), redirectTo);
+        return new Delivery(hasTo ? redirectTo : request.getTo(), null, null, subject, true, false);
+    }
+
+    /** Fail-closed outcome: nothing is sent; the audit row (real recipients) is marked FAILED, no retries. */
+    private boolean blockByRedirectPolicy(EmailRequest request, EmailLog emailLog) {
+        log.warn("[EMAIL-REDIRECT] BLOCKED (redirect enabled, MAIL_REDIRECT_TO empty) - NOT sent: template={} "
+                + "to={} cc={} subject='{}'", request.getTemplateCode(), request.getTo(), request.getCc(),
+                request.getSubject());
+        if (emailLog != null) {
+            emailLog.setRetryCount(RETRY_LIMIT_REACHED);
+            emailLog.setTriggeredBy(TRIGGERED_BY_REDIRECT_BLOCKED);
+        }
+        updateEmailLogAsFailed(emailLog,
+                "blocked by redirect policy (MAIL_REDIRECT_ENABLED is on and MAIL_REDIRECT_TO is empty)");
+        return false;
     }
 
     /**
@@ -184,6 +291,16 @@ public class EmailService {
         // the same failing save. persistLogSafely never throws; null means "not recorded in DB".
         EmailLog emailLog = request.isLogEmail() ? persistLogSafely(createEmailLog(request)) : null;
 
+        // Recipient redirect (default ON, fail-closed). The audit row above was built from the REAL
+        // recipients and keeps them; only what goes on the wire is replaced.
+        Delivery delivery = resolveDelivery(request);
+        if (delivery.blocked()) {
+            return blockByRedirectPolicy(request, emailLog);
+        }
+        if (delivery.redirected() && emailLog != null) {
+            emailLog.setTriggeredBy(TRIGGERED_BY_REDIRECTED);
+        }
+
         try {
             // Create MIME message
             MimeMessage message = mailSender.createMimeMessage();
@@ -195,22 +312,22 @@ public class EmailService {
             }
 
             // Set recipients
-            if (request.getTo() != null && !request.getTo().isEmpty()) {
-                helper.setTo(request.getTo().toArray(new String[0]));
+            if (delivery.to() != null && !delivery.to().isEmpty()) {
+                helper.setTo(delivery.to().toArray(new String[0]));
             } else {
                 throw new IllegalArgumentException("At least one TO recipient is required");
             }
 
-            if (request.getCc() != null && !request.getCc().isEmpty()) {
-                helper.setCc(request.getCc().toArray(new String[0]));
+            if (delivery.cc() != null && !delivery.cc().isEmpty()) {
+                helper.setCc(delivery.cc().toArray(new String[0]));
             }
 
-            if (request.getBcc() != null && !request.getBcc().isEmpty()) {
-                helper.setBcc(request.getBcc().toArray(new String[0]));
+            if (delivery.bcc() != null && !delivery.bcc().isEmpty()) {
+                helper.setBcc(delivery.bcc().toArray(new String[0]));
             }
 
             // Set subject and body
-            helper.setSubject(request.getSubject());
+            helper.setSubject(delivery.subject());
             helper.setText(request.getBody(), request.isHtml());
 
             // Add attachments
@@ -229,7 +346,7 @@ public class EmailService {
             // Update log as sent
             markSent(emailLog, request);
 
-            log.info("Email sent successfully to: {}", request.getTo());
+            log.info("Email sent successfully to: {}", delivery.to());
             return true;
 
         } catch (MessagingException e) {
@@ -594,6 +711,16 @@ public class EmailService {
         // Same rule as sendEmail: a failed audit write must never block the send.
         EmailLog emailLog = request.isLogEmail() ? persistLogSafely(createEmailLog(request)) : null;
 
+        // Recipient redirect — same policy as sendEmail (default ON, fail-closed; audit row keeps the
+        // real recipients).
+        Delivery delivery = resolveDelivery(request);
+        if (delivery.blocked()) {
+            return blockByRedirectPolicy(request, emailLog);
+        }
+        if (delivery.redirected() && emailLog != null) {
+            emailLog.setTriggeredBy(TRIGGERED_BY_REDIRECTED);
+        }
+
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -602,21 +729,21 @@ public class EmailService {
                 helper.setFrom(fromAddress);
             }
 
-            if (request.getTo() != null && !request.getTo().isEmpty()) {
-                helper.setTo(request.getTo().toArray(new String[0]));
+            if (delivery.to() != null && !delivery.to().isEmpty()) {
+                helper.setTo(delivery.to().toArray(new String[0]));
             } else {
                 throw new IllegalArgumentException("At least one TO recipient is required");
             }
 
-            if (request.getCc() != null && !request.getCc().isEmpty()) {
-                helper.setCc(request.getCc().toArray(new String[0]));
+            if (delivery.cc() != null && !delivery.cc().isEmpty()) {
+                helper.setCc(delivery.cc().toArray(new String[0]));
             }
 
-            if (request.getBcc() != null && !request.getBcc().isEmpty()) {
-                helper.setBcc(request.getBcc().toArray(new String[0]));
+            if (delivery.bcc() != null && !delivery.bcc().isEmpty()) {
+                helper.setBcc(delivery.bcc().toArray(new String[0]));
             }
 
-            helper.setSubject(request.getSubject());
+            helper.setSubject(delivery.subject());
             helper.setText(request.getBody(), request.isHtml());
 
             if (request.getAttachments() != null) {
@@ -631,7 +758,7 @@ public class EmailService {
 
             markSent(emailLog, request);
 
-            log.info("Email sent successfully to: {}", request.getTo());
+            log.info("Email sent successfully to: {}", delivery.to());
             return true;
 
         } catch (MessagingException e) {

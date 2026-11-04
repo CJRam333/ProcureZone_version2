@@ -61,6 +61,16 @@ app:
     # Sender ("From") address applied by EmailService.setFrom(...). Real relays reject from-less mail.
     mail:
         from: ${SMTP_FROM:ezone@nslgroup.co.in}
+        # RECIPIENT REDIRECT (test / UAT safety) — DEFAULT ON, FAIL-CLOSED. While enabled, every outgoing
+        # mail goes ONLY to the `to` list: real To is replaced, CC/BCC are dropped, and the subject is
+        # prefixed "[TEST -> to: <real to>; cc: <real cc>]". tbl_email_log keeps the REAL recipients.
+        # Enabled with an empty `to` = NOTHING is sent (FAILED row "blocked by redirect policy").
+        # Real recipients are reached ONLY with an explicit MAIL_REDIRECT_ENABLED=false (production).
+        # EmailService also reads the MAIL_REDIRECT_* env vars directly, so a server whose own config files
+        # do not contain this block behaves identically; keys here are optional documentation/override.
+        redirect:
+            enabled: ${MAIL_REDIRECT_ENABLED:true}
+            to: ${MAIL_REDIRECT_TO:}     # comma-separated test inbox(es), e.g. qa-inbox@yourcompany.example
 
 # Email Configuration (SMTP) — fully parameterized; supply real values via env vars.
 spring.mail:
