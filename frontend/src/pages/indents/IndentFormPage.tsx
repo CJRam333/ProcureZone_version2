@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { FaPlus, FaTrash, FaSave, FaPaperPlane, FaArrowLeft, FaSearch, FaEdit, FaTimes } from 'react-icons/fa';
 import { PageHeader, LoadingSpinner } from '../../components/common';
-import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { indentsApi, materialsApi, uomApi, companiesApi, departmentsApi, plantsApi, sectionsApi, getErrorMessage } from '../../api';
 import type { IndentFormMeta } from '../../api/indents';
 import type { MaterialDropdownItem } from '../../api/materials';
@@ -54,13 +53,10 @@ const IndentFormPage: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
-  const { user, hasAnyRole } = useAuth();
+  const { user } = useAuth();
   const isEdit = !!id;
-  const isDeptHead = hasAnyRole(['DEPTHEAD', 'PLANTMANAGER']);
 
   const [error, setError] = useState<string | null>(null);
-  const [showDeptHeadConfirm, setShowDeptHeadConfirm] = useState(false);
-  const [pendingSubmitData, setPendingSubmitData] = useState<IndentFormData | null>(null);
   const [materialSearch, setMaterialSearch] = useState('');
   // Debounced copy of materialSearch that actually drives the query. Kept separate so typing
   // is responsive while requests are throttled, and so clearing can reset instantly.
@@ -340,13 +336,11 @@ const IndentFormPage: React.FC = () => {
     }
   };
 
-  // Handle save and submit — shows confirmation for DEPTHEAD/PLANTMANAGER (indent bypasses RM)
+  // Handle save and submit. The "Direct to Procurement" confirmation popup was removed
+  // (2026-10-16): it keyed off hasAnyRole(['DEPTHEAD','PLANTMANAGER']), which is true for EVERY
+  // ADMIN/SUPERADMIN, so it told admins their indent would skip RM/HOD when the backend routed it
+  // normally. Routing is decided solely by the backend (IndentService.submitIndent).
   const handleSaveAndSubmit = async (data: IndentFormData) => {
-    if (isDeptHead) {
-      setPendingSubmitData(data);
-      setShowDeptHeadConfirm(true);
-      return;
-    }
     await doSaveAndSubmit(data);
   };
 
@@ -367,14 +361,6 @@ const IndentFormPage: React.FC = () => {
       await submitMutation.mutateAsync(indentId);
     } catch (err) {
       setError(getErrorMessage(err));
-    }
-  };
-
-  const handleDeptHeadConfirm = async () => {
-    setShowDeptHeadConfirm(false);
-    if (pendingSubmitData) {
-      await doSaveAndSubmit(pendingSubmitData);
-      setPendingSubmitData(null);
     }
   };
 
@@ -752,18 +738,6 @@ const IndentFormPage: React.FC = () => {
           </Card.Body>
         </Card>
       </Form>
-
-      <ConfirmDialog
-        show={showDeptHeadConfirm}
-        title="Direct to Procurement"
-        message="You are a Department Head. Your indent will skip RM approval and go directly to Procurement. Do you agree?"
-        confirmLabel="Yes, Submit Directly"
-        cancelLabel="Cancel"
-        variant="warning"
-        loading={submitMutation.isPending}
-        onConfirm={handleDeptHeadConfirm}
-        onCancel={() => { setShowDeptHeadConfirm(false); setPendingSubmitData(null); }}
-      />
     </div>
   );
 };

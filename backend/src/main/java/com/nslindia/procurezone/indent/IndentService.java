@@ -760,19 +760,16 @@ public class IndentService {
                 indent.setLastModifiedDate(LocalDateTime.now());
                 indent.setLastModifiedBy(currentUser.getEmpNumber());
 
-                // DEPT-LEVEL AUTO-APPROVAL: mirror the frontend "Direct to Procurement" confirmation
-                // popup EXACTLY. That popup fires for hasAnyRole(['DEPTHEAD','PLANTMANAGER']) with no
-                // other condition, so the backend must bypass RM (L1) + Dept-Head (L2) and route
-                // straight to Procurement for the SAME roles and with NO extra gate — reading the same
-                // normalized principal roles the popup reads (from the JWT), so the two can't drift.
-                //
-                // ROOT CAUSE this replaces: the previous check was `isDeptHead(DEPTHEAD only) &&
-                // !hasSupervisor`. A PLANTMANAGER (not covered) — or a DEPTHEAD who reports to someone
-                // (hasSupervisor=true) — saw the popup but the bypass silently no-opped, leaving the
-                // indent at "Pending RM Approval". Aligning to the popup fixes both cases.
-                // Read the raiser's normalized principal roles once (same signal the frontend popups
-                // use). DEPTHEAD/PLANTMANAGER bypass BOTH stages to Procurement; a plain SUPERVISOR
-                // bypasses only the RM stage (they ARE the RM) and lands in the Dept-Head queue.
+                // DEPT-LEVEL AUTO-APPROVAL — restored to the pre-097630e rule (2026-10-16): ONLY a
+                // DEPTHEAD with NO active reporting manager of their own (the top of the chain — there is
+                // no HOD above them) bypasses RM (L1) + Dept-Head (L2) and goes straight to Procurement.
+                // 097630e had widened this to "holds DEPTHEAD or PLANTMANAGER, no other condition" to
+                // mirror the frontend "Direct to Procurement" popup, which let any multi-role user who
+                // also carried DEPTHEAD/PLANTMANAGER (e.g. an RM who is also a Dept Head) skip their own
+                // HOD. That popup is removed in the same change. ADMIN/SUPERADMIN never affect routing:
+                // isDeptHead matches the normalized DEPTHEAD role only.
+                // A SUPERVISOR who is not a dept-level raiser bypasses only the RM stage (they ARE the
+                // RM) and lands in the Dept-Head queue (unchanged).
                 var bypassAuth = org.springframework.security.core.context.SecurityContextHolder
                         .getContext().getAuthentication();
                 java.util.Set<String> raiserRoles =
@@ -780,11 +777,14 @@ public class IndentService {
                                 && bypassAuth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal bp
                                 && bp.roles() != null)
                                         ? bp.roles() : java.util.Set.of();
-                boolean isDeptLevelRaiser = raiserRoles.contains("DEPTHEAD") || raiserRoles.contains("PLANTMANAGER");
+                boolean isDeptLevelRaiser = bypassAuth != null
+                        && bypassAuth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal dp
+                        && plantSecurityService.isDeptHead(dp)
+                        && !employeeReportingRepository.hasSupervisor(currentUser.getEmpNumber());
                 boolean isSupervisorRaiser = !isDeptLevelRaiser && raiserRoles.contains("SUPERVISOR");
 
                 if (isDeptLevelRaiser) {
-                        logger.info("Dept-level auto-approval: user {} is DEPTHEAD/PLANTMANAGER — "
+                        logger.info("Dept-level auto-approval: user {} is a DEPTHEAD with no reporting manager — "
                                         + "bypassing L1+L2, routing indent to Procurement", username);
 
                         // Auto-approve at BOTH L1 and L2 without changes: copy the requested quantity
@@ -815,7 +815,7 @@ public class IndentService {
                         indent.setFinalApprovedDate(LocalDateTime.now());
                         indent.setFinalStatus(entityManager.getReference(IndentStatus.class, 4));
                         indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, 4));
-                        indent.setRemarks("L1+L2 auto-approved (submitter is DEPTHEAD/PLANTMANAGER) — routed to Procurement");
+                        indent.setRemarks("L1+L2 auto-approved (submitter is DEPTHEAD with no reporting manager) — routed to Procurement");
                 } else if (isSupervisorRaiser) {
                         logger.info("Supervisor auto-approval: user {} is SUPERVISOR (the RM) — "
                                         + "bypassing the RM stage, routing indent to the Dept-Head queue", username);
@@ -848,7 +848,7 @@ public class IndentService {
                 String action = isDeptLevelRaiser ? "SUBMITTED_AUTO_L1_L2"
                                 : isSupervisorRaiser ? "SUBMITTED_AUTO_L1" : "SUBMITTED";
                 String bypassNote = isDeptLevelRaiser
-                                ? "L1+L2 auto-approved (DEPTHEAD/PLANTMANAGER) — routed to Procurement"
+                                ? "L1+L2 auto-approved (DEPTHEAD with no reporting manager) — routed to Procurement"
                                 : isSupervisorRaiser
                                         ? "L1 auto-approved (SUPERVISOR/RM) — awaiting Dept Head"
                                         : null;
@@ -1415,7 +1415,7 @@ public class IndentService {
          * Send email notification for L2 approval.
          */
         // Dept Head (L2) final approval: route to PROCUREMENT (global role queue) WITH the indent PDF
-        // attached, CC the creator's RM. Also invoked on the DEPTHEAD/PLANTMANAGER submit bypass
+        // attached, CC the creator's RM. Also invoked on the DEPTHEAD (no reporting manager) submit bypass
         // (indent goes straight to Procurement). Skips (with a warning) if no procurement recipient.
         private void sendL2ApprovalNotification(Indent indent, Employee approver) {
                 try {
@@ -1523,7 +1523,7 @@ public class IndentService {
          * Indent submitted: notify the NEXT actor, adapting to the submit-time bypass so we never
          * send a broken or duplicate notification:
          * <ul>
-         *   <li>DEPTHEAD/PLANTMANAGER raiser (L1+L2 bypassed → straight to Procurement): send the
+         *   <li>DEPTHEAD raiser with no reporting manager (L1+L2 bypassed → straight to Procurement): send the
          *       final-approval → Procurement mail (with PDF), exactly as a normal L2 approval would.
          *       No INDENT_CREATED is sent (there is no RM/DeptHead stage to notify).</li>
          *   <li>SUPERVISOR raiser (L1 bypassed — they ARE the RM): the next actor is the Dept Head,
