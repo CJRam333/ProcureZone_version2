@@ -3483,3 +3483,41 @@ swallowing. ISSUE_NOTE_CREATED / INDENT_CREATED are NOT sent to the creator as a
   creator/RM on CC. Delivery and data are correct; only the salutation is creator-oriented. Left as-is (not
   in task scope) — reword later if desired.
 - Procurement role is assumed role_id=5 (per RoleNormalizer + create_test_users_CORRECTED.sql). Confirm against the live roles table.
+
+---
+
+## 2026-11-04 — UAT Round 1: email unblock + approval/status lock-down (committed locally, NOT pushed, NOT deployed)
+
+### Context
+UAT confirmed the root cause of "email does nothing": `tbl_email_log` lacks `log_template_code` /
+`log_triggered_by` (flyway at V60, 0 log rows ever). Every send died on `Unknown column` before reaching SMTP,
+and the failed audit insert marked the surrounding transaction rollback-only. UAT also confirmed port 25 to the
+relay 172.16.65.65 is open and the relay accepts MAIL FROM / RCPT TO. UAT has 0 employees with two active
+managers (the "16 users" finding is local-DB only).
+
+### Commits on `auth/employee-only-login` (stacked on ca5ed93)
+| Commit | Scope |
+|---|---|
+| 605451e | V61 migration (adds the two columns, idempotent); EmailService: never-throwing audit writes (`[EMAIL-AUDIT]` fallback to app.log), `NOT_SUPPORTED` propagation, SMTP timeouts 5s/10s/10s, FAILED row for a missing template; 9 caller catch blocks now log the stack trace |
+| 4d70b87 | WorkflowRecipientResolver: `ROLE_PROCUREMENT` 5 -> 6, list-based RM lookup (`findActiveSupervisors`); EmailService `isHtmlTemplate` honours `is_html=1` |
+| c146f98 | `IndentService.submitIndent` HOD-skip gate reverted to the pre-097630e rule (DEPTHEAD && !hasSupervisor); "Direct to Procurement" popup removed from `IndentFormPage.tsx` |
+| e9605b9 | `displayStatusFor` -> "Pending HOD Approval" for a self-approved RM stage; badge colour in `indentStatus.ts` |
+
+### Verification
+- `mvn compile` 0 errors; frontend `tsc -b` 0 errors; `vite build` OK (chunk-size warning only, pre-existing).
+- Behaviour tested on a throw-away copy of the local DB with a local SMTP sink (nothing sent to a real relay);
+  `seeds_indent` untouched. Before/after results are in the Round 1 report. UAT itself was NOT touched.
+- Pre-existing, unchanged: 18 ESLint issues in `IndentFormPage.tsx`; `AuthControllerIntegrationTest` returns 401
+  on HEAD as well.
+
+### Findings while preparing the deploy (no code changed for these)
+- **No recipient-override / test-mode exists.** `spring.mail.host` defaults to the REAL relay 172.16.65.65 in both
+  `application.yml` and `application-prod.yml`, so any run that does not override `SMTP_HOST` mails real users.
+  Two physical send points only: `EmailService.sendEmail` and `EmailService.sendEmailInternal`.
+- Procurement role id 6 must be confirmed on UAT (`tbl_roles_master`); the 2026-08-18 entry above assumed 5.
+- Employees that report to themselves (local DB: 1, 41, 53, 55, 58, 60, 61, 62, 71) count as "has a supervisor"
+  (`hasSupervisor` = any active row). Emp 41 (Supervisor + Department Head, 22 indents, all self-approved at L1+L2
+  under 097630e) is the only one with real indents locally. Needs a business decision (see Round 1 report).
+- Still open from the Round 1 report: `/approvals/pending` fails on `indent_status=0` rows; approval endpoints
+  have no stage-role / self-approval check; PO_SENT_TO_VENDOR and the scheduled-job templates are not seeded;
+  user-typed remarks are not HTML-escaped in mails.
