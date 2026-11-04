@@ -3521,3 +3521,84 @@ managers (the "16 users" finding is local-DB only).
 - Still open from the Round 1 report: `/approvals/pending` fails on `indent_status=0` rows; approval endpoints
   have no stage-role / self-approval check; PO_SENT_TO_VENDOR and the scheduled-job templates are not seeded;
   user-typed remarks are not HTML-escaped in mails.
+
+---
+
+## 2026-11-04 (follow-up) — Mail redirect (UAT-safe email), auto-deploy findings, approval-endpoint audit
+
+Scope per `docs/DEVELOPMENT_RULES.md` (one concern per commit; investigation items NOT implemented). Nothing pushed,
+nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner (not investigated further).
+
+### Change — commit `8d1d8ba` "feat(email): recipient redirect for UAT/test - default ON, fail-closed"
+- **Files:** `notification/service/EmailService.java`, `application.yml.example`, new `EmailServiceRedirectTest`.
+  The policy is applied at the only two `mailSender.send` call sites (`sendEmail`, `sendEmailInternal`);
+  `retryFailedEmails` (currently has no callers) and the scheduled-job emails both go through them.
+- **Behaviour:** `MAIL_REDIRECT_ENABLED` (default **true**) / `MAIL_REDIRECT_TO`. Enabled + list: TO = list, CC/BCC
+  dropped, subject `[TEST -> to: x; cc: y] ...`; the audit row keeps the REAL to/cc and original subject, tagged
+  `log_triggered_by = SYSTEM [REDIRECTED]`. Enabled + empty list: nothing sent, `FAILED` row "blocked by redirect
+  policy", `retry_count = 3` (never re-sent later), tag `SYSTEM [REDIRECT-BLOCKED]`. Only the literal `false`
+  disables it. A WARN at startup states the mode. The env vars are read directly (nested `@Value` default), so a
+  server whose own yml knows nothing about this behaves the same.
+- **Before/after:** each send point built the MIME message from `request.getTo()/getCc()/getBcc()/getSubject()`;
+  it now uses the `Delivery` returned by `resolveDelivery(request)` (identical values when disabled). A request with
+  no TO still fails with "At least one TO recipient is required". `Email sent successfully to:` now logs the
+  addresses actually used. No other method changed.
+- **Verification actually done (Rule 7):** `mvn test` (14 new tests pass; a mutation that disables the redirect makes
+  10 of them fail); `tsc -b` and `vite build` pass. End-to-end on a throw-away copy of the local DB, real app jar, local
+  SMTP sink (never the real relay), submit + L1-approve:
+  (a) no `MAIL_REDIRECT_*` set -> 0 messages reach the sink, 2 `FAILED` "blocked by redirect policy" rows, startup WARN
+  "ENABLED but MAIL_REDIRECT_TO is empty";
+  (b) `MAIL_REDIRECT_TO=qa-inbox@test.example` -> both mails reach only that address, subjects
+  `[TEST -> to: pzt1; cc: -] ...` and `[TEST -> to: pzt1; cc: pzt2] ...`, rows `SENT` with the real to/cc;
+  (c) `MAIL_REDIRECT_ENABLED=false` -> real recipients (pzt1, and pzt1+pzt2), subject untouched.
+  Scratch DB dropped; `seeds_indent` unchanged (700 indents, 0 email rows).
+- **Test baseline:** HEAD `08a585a` (+ the local gitignored `application*.yml`): 9 tests, 1 failure
+  (`AuthControllerIntegrationTest.login_withValidCredentials...` 401, pre-existing). With the change: 23 tests, the same
+  single failure. ESLint `IndentFormPage.tsx`: 18 problems, unchanged. Note: a clean checkout WITHOUT the gitignored
+  yml cannot start the Spring test context at all (that test then errors "APPLICATION FAILED TO START"); CI only
+  avoids this because it builds with `-DskipTests`.
+- **UAT server must set:** `MAIL_REDIRECT_TO=<test inbox>`, `SMTP_HOST=172.16.65.65`, `SMTP_PORT=25`
+  (`MAIL_REDIRECT_ENABLED=true` optional, it is the default). Procedure: `docs/deploy-checklist-uat-autodeploy.md`.
+
+### Finding — `.github/workflows/deploy.yml` (investigation only)
+- Trigger: `push` to `main` **and** `auth/employee-only-login`; `runs-on: self-hosted` (runner at
+  `/home/nsl/actions-runner/` per `docs/cicd-investigation.md`). No host is named: it copies into the LOCAL
+  `/opt/procurezone/{backend,frontend}` and runs `sudo systemctl restart procurezone` + `reload nginx`, so the target is
+  whichever machine hosts the runner (the repo cannot tell which; the LDAP entry above calls 172.16.9.158 "the app server").
+- Runs: `mvn package -DskipTests`, `npm ci && npm run build`, copy, restart, health check (12 x 10 s). **No tests, no DB
+  backup, no migration step of its own** (Flyway runs in the app at startup, on the live DB), **no jar/frontend backup, no
+  rollback** (a red health check leaves the new build live), `rm -rf /opt/procurezone/frontend/*` before the copy, no
+  `paths` filter (docs-only push redeploys), no `concurrency` group, no environment approval.
+- A stray, unused `../.github/workflows/deploy.yml` (SSH-secret based, `main` only) sits above the repo root.
+- **Smallest safe change (proposed, not made):** replace `on: push` with `on: workflow_dispatch` plus a required input
+  `confirm_db_backup` that the first step checks equals `YES`. A push evaluates the workflow file at the pushed tip, so the
+  commit carrying this change deploys nothing. Zero-code option today: Actions -> workflow -> Disable workflow before pushing.
+  Not recommended: stopping the runner service (the queued run starts when it comes back).
+
+### Finding — `/api/v1/approvals` smart-route endpoints (by code reading, not exercised)
+- `POST /approvals/indents/{id}/approve` (`ApprovalController:102`, DEPTHEAD|PLANTMANAGER|PROCUREMENT|SUPERVISOR) picks the
+  stage from the LEGACY `indent.status`: 2 -> `approveIndent` (IndentService L913), 3 -> `finalApproveIndent` (L1740),
+  5 -> `procurementApproveIndent` (L1794). `.../reject` -> `rejectIndent` (L1686). `.../request-info` -> `requestInfo`
+  (L2054, also ADMIN/SUPERADMIN).
+- Callers: `frontend/src/api/indents.ts` (`approve`, `reject`, `finalApprove`, `finalReject`, `requestInfo`) used by
+  `IndentApprovalPage.tsx` (approve L74, bulk approve L93, reject L109) and `IndentDetailPage.tsx` (fallback approve L170,
+  reject L182). The detail page's normal path is `/indents/{id}/l1-approve` / `/l2-approve`.
+- Gaps: (1) stage comes from `status`, role is any of four, so they are not tied: `finalApproveIndent` and
+  `procurementApproveIndent` have no role/hierarchy/self check — after L2 (status 3) a Supervisor can move an indent to
+  status 5 and then 6 (PO created). (2) `rejectIndent` has no role/hierarchy/self/stage check and overwrites `approved_by`.
+  (3) `approveIndent` skips the reporting-chain check for any DB role "Department Head"/"Plant Manager"/"Admin"/"Super Admin"
+  (`hasRoleByCode`), so an RM who is also Admin approves anyone's indent. (4) No self-approval check at L2/final/procurement;
+  `IndentController` `/approve`, `/reject`, `/l2-approve`, `/l2-reject`, `/final-approve`, `/procurement-approve`
+  (L358-551) share these methods (`final-approve`/`procurement-approve` also allow ADMIN/SUPERADMIN). (5) An RM-approved,
+  HOD-pending indent still has status 2, so a queue-page approve re-runs the "L1" method and overwrites `approved_by`.
+  `l1Approve` (self-approval only for SUPERVISOR, by design) is the one correct path.
+- Proposed fix (not implemented): one `assertCanActOn(indent, user, stage)` in `IndentService`, stage derived from the
+  3-column state; RM stage = SUPERVISOR in the creator's chain; HOD stage = DEPTHEAD (normalized principal role, never
+  Admin) and approver != creator; procurement stage = PROCUREMENT. Smart route delegates to `l1Approve`/`l2Approve` by
+  stage; same guard on reject/request-info; role x stage x self test matrix. Needs business answers on PLANTMANAGER at L2
+  and HOD department scoping; interacts with the parked self-reporting decision.
+
+### Open
+- A push is a deploy. The owner pushes, after the checklist's BEFORE-THE-PUSH steps.
+- Still open from Round 1: `/approvals/pending` fails on `indent_status=0` rows; `PO_SENT_TO_VENDOR` and scheduled-job
+  templates not seeded; user-typed remarks not HTML-escaped in mails; `smtp_analysis.md` holds a plaintext credential.
