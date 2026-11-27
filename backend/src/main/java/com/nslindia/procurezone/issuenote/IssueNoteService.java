@@ -1120,7 +1120,7 @@ public class IssueNoteService {
                             return;
                         }
                         emailService.sendEmailFromTemplate(templateCode, vars, storesEmails,
-                                java.util.List.of(creator.getEmail()), null);
+                                java.util.List.of(creator.getEmail()), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
                         return;
                     }
                     // Route to the creator's RM (the approver). Skip (warn) if none resolves,
@@ -1132,7 +1132,7 @@ public class IssueNoteService {
                                 issueNote.getIssueNoteNumber());
                         return;
                     }
-                    emailService.sendEmailFromTemplate(templateCode, vars, rmEmail, null);
+                    emailService.sendEmailFromTemplate(templateCode, vars, rmEmail, null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
                 }
                 case "ISSUE_NOTE_RM_APPROVED" -> {
                     // Route to Procurement (stores), CC the creator.
@@ -1143,9 +1143,9 @@ public class IssueNoteService {
                         return;
                     }
                     emailService.sendEmailFromTemplate(templateCode, vars, procurementEmails,
-                            java.util.List.of(creator.getEmail()), null);
+                            java.util.List.of(creator.getEmail()), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
                 }
-                default -> emailService.sendEmailFromTemplate(templateCode, vars, creator.getEmail());
+                default -> emailService.sendEmailFromTemplate(templateCode, vars, creator.getEmail(), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
             }
         } catch (Exception e) {
             log.error("Error sending {} for issue note {}: {}", templateCode,

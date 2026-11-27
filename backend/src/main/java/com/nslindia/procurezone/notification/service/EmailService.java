@@ -226,6 +226,28 @@ public class EmailService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
             List<String> toAddresses, List<String> ccAddresses, List<EmailAttachment> attachments) {
+        return sendEmailFromTemplate(templateCode, variables, toAddresses, ccAddresses, attachments, null, null);
+    }
+
+    /**
+     * Package C: single primary recipient + optional CC + the DOCUMENT this mail is about
+     * (referenceType e.g. "INDENT" / "ISSUE_NOTE", referenceId = the document id), so the mail traces to it.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
+            String toAddress, List<String> ccAddresses, String referenceType, String referenceId) {
+        return sendEmailFromTemplate(templateCode, variables,
+                toAddress != null ? List.of(toAddress) : List.of(), ccAddresses, null, referenceType, referenceId);
+    }
+
+    /**
+     * Canonical template send WITH document reference (Package C). Every workflow mail goes through here so
+     * tbl_email_log.log_reference_type / log_reference_id are always set for indent and issue-note mails.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean sendEmailFromTemplate(String templateCode, Map<String, Object> variables,
+            List<String> toAddresses, List<String> ccAddresses, List<EmailAttachment> attachments,
+            String referenceType, String referenceId) {
         EmailTemplate template = emailTemplateRepository.findByCode(templateCode).orElse(null);
         if (template == null) {
             String error = "Email template not found: " + templateCode;
@@ -235,6 +257,8 @@ public class EmailService {
                     .ccAddress(ccAddresses != null ? String.join(", ", ccAddresses) : null)
                     .subject("(not sent - template " + templateCode + " missing)")
                     .templateCode(templateCode)
+                    .referenceType(referenceType)
+                    .referenceId(referenceId)
                     .status("FAILED")
                     .errorMessage(error)
                     .sentDate(LocalDateTime.now())
@@ -250,6 +274,8 @@ public class EmailService {
                 .subject(subject)
                 .body(body)
                 .templateCode(templateCode)
+                .referenceType(referenceType)
+                .referenceId(referenceId)
                 .isHtml(isHtmlTemplate(template))
                 .build();
 
@@ -403,6 +429,8 @@ public class EmailService {
                 .subject(request.getSubject())
                 .body(request.getBody())
                 .templateCode(request.getTemplateCode())
+                .referenceType(request.getReferenceType())
+                .referenceId(request.getReferenceId())
                 .status("PENDING")
                 // log_sent_date is NOT NULL with no default (V20/V21: "Timestamp when email was
                 // sent/attempted"), so the PENDING row records the attempt time; markSent overwrites it.

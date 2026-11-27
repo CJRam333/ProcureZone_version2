@@ -24,6 +24,9 @@ public class EmailRequest {
     private String subject;
     private String body;
     private String templateCode;
+    // Package C: the document this mail is about (written to tbl_email_log.log_reference_type / _id)
+    private String referenceType;
+    private String referenceId;
     private Map<String, Object> templateVariables;
     private List<EmailAttachment> attachments;
     private boolean isHtml;

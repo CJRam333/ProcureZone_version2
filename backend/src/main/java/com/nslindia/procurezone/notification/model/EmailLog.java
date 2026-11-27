@@ -61,6 +61,14 @@ public class EmailLog {
     @Column(name = "log_created_date")
     private LocalDateTime createdDate;
 
+    // Package C: traceability. The document this mail is about (type e.g. INDENT / ISSUE_NOTE, id as text),
+    // so every workflow mail can be traced to its document. Columns already exist (V20/V21, indexed).
+    @Column(name = "log_reference_type", length = 50)
+    private String referenceType;
+
+    @Column(name = "log_reference_id", length = 100)
+    private String referenceId;
+
     @PrePersist
     protected void onCreate() {
         createdDate = LocalDateTime.now();

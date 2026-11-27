@@ -789,7 +789,7 @@ public class IndentService {
                         boolean sent = emailService.sendEmailFromTemplate(
                                         "INDENT_CANCELLED",
                                         variables,
-                                        indentCreator.getEmail());
+                                        indentCreator.getEmail(), null, "INDENT", String.valueOf(indent.getId()));
 
                         if (!sent) {
                                 logger.warn("Failed to send cancellation email for indent {}",
@@ -1437,7 +1437,8 @@ public class IndentService {
                         java.util.List<String> cc = (indentCreator != null && indentCreator.getEmail() != null)
                                         ? java.util.List.of(indentCreator.getEmail())
                                         : null;
-                        emailService.sendEmailFromTemplate("INDENT_L1_APPROVED", variables, deptHeadEmail, cc);
+                        emailService.sendEmailFromTemplate("INDENT_L1_APPROVED", variables, deptHeadEmail, cc,
+                                        "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L1 approval notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1486,7 +1487,7 @@ public class IndentService {
                         }
 
                         emailService.sendEmailFromTemplate("INDENT_L2_APPROVED", variables,
-                                        procurementEmails, cc, attachments);
+                                        procurementEmails, cc, attachments, "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L2 approval notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1514,7 +1515,8 @@ public class IndentService {
                         variables.put("reason", remarks != null ? remarks : "No reason provided");
                         variables.put("department",
                                         indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
-                        emailService.sendEmailFromTemplate("INDENT_L1_REJECTED", variables, indentCreator.getEmail());
+                        emailService.sendEmailFromTemplate("INDENT_L1_REJECTED", variables, indentCreator.getEmail(), null,
+                                        "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L1 rejection notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1545,7 +1547,8 @@ public class IndentService {
                         java.util.List<String> cc = workflowRecipientResolver
                                         .reportingManagerEmail(indentCreator.getEmpNumber())
                                         .map(java.util.List::of).orElse(null);
-                        emailService.sendEmailFromTemplate("INDENT_L2_REJECTED", variables, indentCreator.getEmail(), cc);
+                        emailService.sendEmailFromTemplate("INDENT_L2_REJECTED", variables, indentCreator.getEmail(), cc,
+                                        "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L2 rejection notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1594,7 +1597,8 @@ public class IndentService {
                         variables.put("deliveryDate", indent.getDeliveryDate() != null
                                         ? indent.getDeliveryDate().toString() : "N/A");
 
-                        emailService.sendEmailFromTemplate("INDENT_CREATED", variables, primary, null);
+                        emailService.sendEmailFromTemplate("INDENT_CREATED", variables, primary, null,
+                                        "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending submitted notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1636,7 +1640,7 @@ public class IndentService {
                         variables.put("remarks", remarks != null ? remarks : "No remarks");
 
                         emailService.sendEmailFromTemplate("INDENT_PROCUREMENT_STATUS_CHANGED", variables,
-                                        creator.getEmail(), null);
+                                        creator.getEmail(), null, "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending procurement-status notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
