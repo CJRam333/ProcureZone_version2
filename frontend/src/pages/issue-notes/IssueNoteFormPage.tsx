@@ -15,11 +15,12 @@ import {
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FaPlus, FaTrash, FaSave, FaPaperPlane, FaArrowLeft, FaSearch } from 'react-icons/fa';
 import { PageHeader, LoadingSpinner } from '../../components/common';
 import { issueNotesApi, materialsApi, getErrorMessage } from '../../api';
-import type { MaterialDropdownItem } from '../../api/materials';
+import type { MaterialPickerItem } from '../../api/materials';
+import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
 import { useAuth } from '../../contexts/AuthContext';
 
 // Validation schema - updated to match backend DTO
@@ -64,7 +65,7 @@ const IssueNoteFormPage: React.FC = () => {
   // so the fixed-position dropdown stays glued to the input instead of floating away.
   const dropdownInputRef = useRef<HTMLElement | null>(null);
   const [stockByIndex, setStockByIndex] = useState<Record<number, number | null>>({});
-  type ItemCompanyInfo = { companyId: number; companyName: string; plantId: number; plantName: string; stock: number | null };
+  type ItemCompanyInfo = { companyId: number | null; companyName: string | null; stock: number | null };
   const [itemCompanyMap, setItemCompanyMap] = useState<Record<number, ItemCompanyInfo>>({});
 
   // Form setup - updated for new schema
@@ -139,16 +140,21 @@ const IssueNoteFormPage: React.FC = () => {
   });
 
   // Fetch materials for dropdown — fires whenever the search popup is open
-  const { data: dropdownMaterials, isFetching: isSearching } = useQuery<MaterialDropdownItem[]>({
+  const { data: fetchedMaterials, isFetching } = useQuery<MaterialPickerItem[]>({
     queryKey: ['materials-dropdown', debouncedSearch],
-    queryFn: () => materialsApi.dropdown(debouncedSearch),
+    // react-query hands over an AbortSignal: a request for a term the user has already typed past is cancelled.
+    queryFn: ({ signal }) => materialsApi.dropdown(debouncedSearch, signal),
     enabled: showMaterialSearch,
     staleTime: 30000,
-    // Results are keyed by the debounced term, so a late response for an older term lands in its
-    // own cache entry and can never overwrite the current term's results (out-of-order guard).
-    // keepPreviousData shows the prior list until the new one arrives, preventing flicker.
-    placeholderData: keepPreviousData,
+    // Deliberately NO keepPreviousData: that showed the previous term's list under the new text
+    // ("previously searched materials still appear"). Each term has its own cache entry, so a late response
+    // for an older term can never land in the current term's list, and until the list for the CURRENT term
+    // arrives nothing is shown but "Searching...".
   });
+  // The list only counts as the answer to what is typed right now once the debounce has caught up.
+  const resultsAreCurrent = isResultForCurrentTerm(debouncedSearch, materialSearch);
+  const dropdownMaterials = resultsAreCurrent ? fetchedMaterials : undefined;
+  const isSearching = isFetching || !resultsAreCurrent;
 
   // Fetch form meta (employee info, financial year, next issue note number)
   const { data: metaData } = useQuery({
@@ -184,8 +190,6 @@ const IssueNoteFormPage: React.FC = () => {
           companyMap[index] = {
             companyId: item.companyId,
             companyName: item.companies || '',
-            plantId: 0,
-            plantName: '',
             stock: item.storesBalance != null ? Number(item.storesBalance) : null,
           };
         }
@@ -298,7 +302,7 @@ const IssueNoteFormPage: React.FC = () => {
   };
 
   // Handle material selection from dropdown — MaterialDropdownItem includes company, plant, stock info
-  const selectMaterial = (item: MaterialDropdownItem, index: number) => {
+  const selectMaterial = (item: MaterialPickerItem, index: number) => {
     setValue(`lineItems.${index}.materialId`, item.materialId, { shouldDirty: true, shouldValidate: true });
     setValue(`lineItems.${index}.materialCode`, item.materialCode, { shouldDirty: true });
     setValue(`lineItems.${index}.materialDescription`, item.materialName || '', { shouldDirty: true });
@@ -311,8 +315,6 @@ const IssueNoteFormPage: React.FC = () => {
       [index]: {
         companyId: item.companyId,
         companyName: item.companyName,
-        plantId: item.plantId,
-        plantName: item.plantName,
         stock: item.stockQuantity !== null ? Number(item.stockQuantity) : null,
       },
     }));
@@ -395,6 +397,11 @@ const IssueNoteFormPage: React.FC = () => {
                                 <small className="text-muted">
                                   {watchLineItems[index].materialDescription}
                                 </small>
+                                {itemCompanyMap[index] && (
+                                  <small className="text-muted d-block">
+                                    {companyLabel(itemCompanyMap[index])}
+                                  </small>
+                                )}
                                 {stockByIndex[index] !== undefined && (
                                   <small
                                     className={`d-block fw-medium mt-1 ${
@@ -475,7 +482,7 @@ const IssueNoteFormPage: React.FC = () => {
                                   const outOfStock = (item.stockQuantity ?? 0) <= 0;
                                   return (
                                   <div
-                                    key={`${item.materialId}-${item.companyId}`}
+                                    key={pickerRowKey(item)}
                                     className="p-2 border-bottom"
                                     style={{
                                       cursor: outOfStock ? 'not-allowed' : 'pointer',
@@ -503,7 +510,7 @@ const IssueNoteFormPage: React.FC = () => {
                                       </small>
                                     )}
                                     <small className="text-muted d-block">
-                                      Company: <strong>{item.companyName}</strong> | Plant: {item.plantName} | Stock: <span className={outOfStock ? 'text-danger fw-medium' : 'text-success fw-medium'}>{item.stockQuantity ?? 0}</span>
+                                      Company: <strong>{companyLabel(item)}</strong> | Stock: <span className={outOfStock ? 'text-danger fw-medium' : 'text-success fw-medium'}>{item.stockQuantity ?? 0}</span>
                                     </small>
                                   </div>
                                   );

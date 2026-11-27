@@ -14,12 +14,13 @@ import {
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FaPlus, FaTrash, FaSave, FaPaperPlane, FaArrowLeft, FaSearch, FaEdit, FaTimes } from 'react-icons/fa';
 import { PageHeader, LoadingSpinner } from '../../components/common';
 import { indentsApi, materialsApi, uomApi, companiesApi, departmentsApi, plantsApi, sectionsApi, getErrorMessage } from '../../api';
 import type { IndentFormMeta } from '../../api/indents';
-import type { MaterialDropdownItem } from '../../api/materials';
+import type { MaterialPickerItem } from '../../api/materials';
+import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
 import { useAuth } from '../../contexts/AuthContext';
 
 // Validation schema
@@ -68,7 +69,7 @@ const IndentFormPage: React.FC = () => {
   // so the fixed-position dropdown stays glued to the input instead of floating away.
   const dropdownInputRef = useRef<HTMLElement | null>(null);
   // index → material company/stock info from the dropdown selection
-  type ItemCompanyInfo = { companyId: number; companyName: string; plantId: number; plantName: string; stock: number | null };
+  type ItemCompanyInfo = { companyId: number | null; companyName: string | null; stock: number | null };
   const [itemCompanyMap, setItemCompanyMap] = useState<Record<number, ItemCompanyInfo>>({});
   // legacy stock state kept for plant-change re-fetch compatibility
   const [stockByIndex, setStockByIndex] = useState<Record<number, number | null>>({});
@@ -145,16 +146,21 @@ const IndentFormPage: React.FC = () => {
   });
 
   // Fetch materials for dropdown — fires whenever the search popup is open
-  const { data: dropdownMaterials, isFetching: isSearching } = useQuery<MaterialDropdownItem[]>({
+  const { data: fetchedMaterials, isFetching } = useQuery<MaterialPickerItem[]>({
     queryKey: ['materials-dropdown', debouncedSearch],
-    queryFn: () => materialsApi.dropdown(debouncedSearch),
+    // react-query hands over an AbortSignal: a request for a term the user has already typed past is cancelled.
+    queryFn: ({ signal }) => materialsApi.dropdown(debouncedSearch, signal),
     enabled: showMaterialSearch,
     staleTime: 30000,
-    // Results are keyed by the debounced term, so a late response for an older term lands in its
-    // own cache entry and can never overwrite the current term's results (out-of-order guard).
-    // keepPreviousData shows the prior list until the new one arrives, preventing flicker.
-    placeholderData: keepPreviousData,
+    // Deliberately NO keepPreviousData: that showed the previous term's list under the new text
+    // ("previously searched materials still appear"). Each term has its own cache entry, so a late response
+    // for an older term can never land in the current term's list, and until the list for the CURRENT term
+    // arrives nothing is shown but "Searching...".
   });
+  // The list only counts as the answer to what is typed right now once the debounce has caught up.
+  const resultsAreCurrent = isResultForCurrentTerm(debouncedSearch, materialSearch);
+  const dropdownMaterials = resultsAreCurrent ? fetchedMaterials : undefined;
+  const isSearching = isFetching || !resultsAreCurrent;
 
   // Fetch UOMs for dropdown
   const { data: uomData } = useQuery({
@@ -253,8 +259,6 @@ const IndentFormPage: React.FC = () => {
           companyMap[index] = {
             companyId: item.companyId,
             companyName: item.companies || '',
-            plantId: 0,
-            plantName: '',
             stock: item.currentStock != null ? Number(item.currentStock) : null,
           };
         }
@@ -365,7 +369,7 @@ const IndentFormPage: React.FC = () => {
   };
 
   // Handle material selection from the dropdown
-  const selectMaterial = (item: MaterialDropdownItem, index: number) => {
+  const selectMaterial = (item: MaterialPickerItem, index: number) => {
     setValue(`items.${index}.materialId`, item.materialId, { shouldDirty: true, shouldValidate: true });
     setValue(`items.${index}.materialCode`, item.materialCode, { shouldDirty: true });
     setValue(`items.${index}.materialDescription`, item.materialName || '', { shouldDirty: true });
@@ -378,8 +382,6 @@ const IndentFormPage: React.FC = () => {
       [index]: {
         companyId: item.companyId,
         companyName: item.companyName,
-        plantId: item.plantId,
-        plantName: item.plantName,
         stock: item.stockQuantity !== null ? Number(item.stockQuantity) : null,
       },
     }));
@@ -479,7 +481,7 @@ const IndentFormPage: React.FC = () => {
                                 </small>
                                 {itemCompanyMap[index] && (
                                   <small className="text-muted d-block" style={{ lineHeight: 1.3 }}>
-                                    {itemCompanyMap[index].companyName} · {itemCompanyMap[index].plantName}
+                                    {companyLabel(itemCompanyMap[index])}
                                   </small>
                                 )}
                                 {stockByIndex[index] !== undefined && (
@@ -559,11 +561,11 @@ const IndentFormPage: React.FC = () => {
                                 </div>
                               )}
                               {dropdownMaterials && dropdownMaterials.length > 0 ? (
-                                dropdownMaterials.map((item, idx) => {
+                                dropdownMaterials.map((item) => {
                                   const stock = item.stockQuantity !== null ? item.stockQuantity : 0;
                                   return (
                                     <div
-                                      key={`${item.materialId}-${item.companyId}-${idx}`}
+                                      key={pickerRowKey(item)}
                                       className="p-2 border-bottom"
                                       style={{ cursor: 'pointer' }}
                                       onMouseDown={(e) => {
@@ -581,7 +583,7 @@ const IndentFormPage: React.FC = () => {
                                         </small>
                                       )}
                                       <small className="text-muted d-block">
-                                        Company: <strong>{item.companyName}</strong> | Plant: {item.plantName} | Stock: <span className={Number(stock) > 0 ? 'text-success fw-medium' : 'text-danger fw-medium'}>{stock}</span>
+                                        Company: <strong>{companyLabel(item)}</strong> | Stock: <span className={Number(stock) > 0 ? 'text-success fw-medium' : 'text-danger fw-medium'}>{stock}</span>
                                       </small>
                                     </div>
                                   );

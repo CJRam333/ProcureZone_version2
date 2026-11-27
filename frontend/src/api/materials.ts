@@ -98,6 +98,21 @@ export interface MaterialDropdownItem {
     stockQuantity: number | null;
 }
 
+// Picker row returned by GET /materials/dropdown: ONE row per material + company (stock is summed over the
+// company's plants), already ranked by the server. There is no single plant, so plantId/plantName are null; a
+// material that is not mapped to any company has a null company.
+export interface MaterialPickerItem {
+    materialId: number;
+    materialCode: string;
+    materialName: string;
+    materialDescription: string | null;
+    companyId: number | null;
+    companyName: string | null;
+    plantId: null;
+    plantName: null;
+    stockQuantity: number | null;
+}
+
 // ============== API Functions ==============
 
 export const materialsApi = {
@@ -197,10 +212,11 @@ export const materialsApi = {
         return response.data;
     },
 
-    dropdown: async (search?: string): Promise<MaterialDropdownItem[]> => {
+    // `signal` lets react-query cancel a request that the user has already typed past.
+    dropdown: async (search?: string, signal?: AbortSignal): Promise<MaterialPickerItem[]> => {
         const params: Record<string, string> = {};
         if (search) params.search = search;
-        const response = await apiClient.get<MaterialDropdownItem[]>("/materials/dropdown", { params });
+        const response = await apiClient.get<MaterialPickerItem[]>("/materials/dropdown", { params, signal });
         return response.data;
     },
 
