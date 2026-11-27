@@ -145,7 +145,8 @@ public class MaterialService {
         // "co.id IN :companyIds" filter dropped every material not mapped to their own
         // company, so they saw only ~30-40 of the hundreds available. USER/ADMIN/SUPERADMIN
         // already saw the full list, so this aligns all roles to that same path.
-        return companyPlantMaterialMapRepository.searchForDropdownAllCompanies(term);
+        // One row per material + company, ranked (description first, then code) - see the repository.
+        return companyPlantMaterialMapRepository.searchForPicker(term);
     }
 
     /**

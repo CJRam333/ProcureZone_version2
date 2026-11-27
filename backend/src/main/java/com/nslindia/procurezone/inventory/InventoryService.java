@@ -67,7 +67,7 @@ public class InventoryService {
         public Page<MaterialDropdownResponse> getStockView(String search, int page, int size) {
                 String term = (search == null) ? "" : search.trim();
                 List<MaterialDropdownResponse> all =
-                                companyPlantMaterialMapRepository.searchForDropdownAllCompanies(term);
+                                companyPlantMaterialMapRepository.searchForStockView(term);
                 Pageable pageable = PageRequest.of(Math.max(page, 0), Math.max(size, 1));
                 int from = (int) pageable.getOffset();
                 if (from >= all.size()) {

@@ -1,6 +1,7 @@
 package com.nslindia.procurezone.mapping;
 
 import com.nslindia.procurezone.masterdata.dto.MaterialDropdownResponse;
+import com.nslindia.procurezone.masterdata.service.MaterialSearchTerm;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -111,6 +112,47 @@ public interface CompanyPlantMaterialMapRepository extends JpaRepository<Company
                         "WHERE s.material.id = :materialId AND s.status IN (0, 1) ORDER BY co.name")
         List<String> findCompanyNamesByMaterial(@Param("materialId") Integer materialId);
 
+        // ------------------------------------------------------------------------------------------------
+        // Material search (picker on the indent + issue-note forms) and Inventory stock view.
+        //
+        // Both read the SAME stock source and apply the SAME match rule (code OR name OR description
+        // contains the term, LIKE wildcards escaped with '!'); they differ only in grouping:
+        //   - picker       : ONE row per material + company (stock = sum over that company's plants).
+        //                    Previously a company stocked in two plants appeared twice (join fan-out).
+        //   - stock view   : one row per material + company + plant (the Inventory screen shows the plant).
+        // Ranking is a CASE in ORDER BY only (it never changes which rows match):
+        //   0 description equals the term, 1 description starts with it, 2 description contains it,
+        //   3 matched on code, 4 anything else (matched on name) - then alphabetical by description.
+        // Callers pass a MaterialSearchTerm's parts via the default methods below.
+        // ------------------------------------------------------------------------------------------------
+
+        @Query("""
+                        SELECT new com.nslindia.procurezone.masterdata.dto.MaterialDropdownResponse(
+                            m.id, m.code, m.name, m.description,
+                            co.id, co.name,
+                            COALESCE(SUM(s.quantity), 0))
+                        FROM Material m
+                        LEFT JOIN CompanyPlantMaterialMap s ON s.material = m AND s.status IN (0, 1)
+                        LEFT JOIN s.company co
+                        WHERE m.status = 1
+                        AND (:search = ''
+                             OR LOWER(m.code) LIKE :contains ESCAPE '!'
+                             OR LOWER(m.name) LIKE :contains ESCAPE '!'
+                             OR LOWER(m.description) LIKE :contains ESCAPE '!')
+                        GROUP BY m.id, m.code, m.name, m.description, co.id, co.name
+                        ORDER BY
+                            CASE WHEN :search <> '' AND LOWER(m.description) = :search THEN 0
+                                 WHEN :search <> '' AND LOWER(m.description) LIKE :starts ESCAPE '!' THEN 1
+                                 WHEN :search <> '' AND LOWER(m.description) LIKE :contains ESCAPE '!' THEN 2
+                                 WHEN :search <> '' AND LOWER(m.code) LIKE :contains ESCAPE '!' THEN 3
+                                 ELSE 4 END,
+                            LOWER(m.description), m.code, co.name
+                        """)
+        List<MaterialDropdownResponse> searchPickerRanked(
+                        @Param("search") String search,
+                        @Param("starts") String starts,
+                        @Param("contains") String contains);
+
         @Query("""
                         SELECT new com.nslindia.procurezone.masterdata.dto.MaterialDropdownResponse(
                             m.id, m.code, m.name, m.description,
@@ -122,13 +164,34 @@ public interface CompanyPlantMaterialMapRepository extends JpaRepository<Company
                         LEFT JOIN s.plant pl
                         WHERE m.status = 1
                         AND (:search = ''
-                             OR LOWER(m.code) LIKE LOWER(CONCAT('%', :search, '%'))
-                             OR LOWER(m.name) LIKE LOWER(CONCAT('%', :search, '%'))
-                             OR LOWER(m.description) LIKE LOWER(CONCAT('%', :search, '%')))
+                             OR LOWER(m.code) LIKE :contains ESCAPE '!'
+                             OR LOWER(m.name) LIKE :contains ESCAPE '!'
+                             OR LOWER(m.description) LIKE :contains ESCAPE '!')
                         GROUP BY m.id, m.code, m.name, m.description, co.id, co.name, pl.id, pl.name
-                        ORDER BY m.code
+                        ORDER BY
+                            CASE WHEN :search <> '' AND LOWER(m.description) = :search THEN 0
+                                 WHEN :search <> '' AND LOWER(m.description) LIKE :starts ESCAPE '!' THEN 1
+                                 WHEN :search <> '' AND LOWER(m.description) LIKE :contains ESCAPE '!' THEN 2
+                                 WHEN :search <> '' AND LOWER(m.code) LIKE :contains ESCAPE '!' THEN 3
+                                 ELSE 4 END,
+                            LOWER(m.description), m.code, co.name, pl.name
                         """)
-        List<MaterialDropdownResponse> searchForDropdownAllCompanies(@Param("search") String search);
+        List<MaterialDropdownResponse> searchStockRowsRanked(
+                        @Param("search") String search,
+                        @Param("starts") String starts,
+                        @Param("contains") String contains);
+
+        /** Picker rows: one per material + company, ranked. See the block comment above. */
+        default List<MaterialDropdownResponse> searchForPicker(String rawSearch) {
+                MaterialSearchTerm t = MaterialSearchTerm.of(rawSearch);
+                return searchPickerRanked(t.search(), t.starts(), t.contains());
+        }
+
+        /** Inventory stock-view rows: one per material + company + plant, ranked. */
+        default List<MaterialDropdownResponse> searchForStockView(String rawSearch) {
+                MaterialSearchTerm t = MaterialSearchTerm.of(rawSearch);
+                return searchStockRowsRanked(t.search(), t.starts(), t.contains());
+        }
 
         @Query("""
                         SELECT new com.nslindia.procurezone.masterdata.dto.MaterialDropdownResponse(
