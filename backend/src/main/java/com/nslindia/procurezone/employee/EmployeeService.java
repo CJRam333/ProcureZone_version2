@@ -99,6 +99,9 @@ public class EmployeeService {
 
     public EmployeeResponse createEmployee(CreateEmployeeRequest request, String createdBy) {
 
+        // Package C: a value that claims to be an email must have a valid domain (see EmployeeEmailValidator)
+        EmployeeEmailValidator.validate(request.email());
+
         if (employeeRepository.existsByEmployeeId(request.employeeId())) {
             throw new BadRequestException("Employee ID already exists: " + request.employeeId());
         }
@@ -349,6 +352,11 @@ public class EmployeeService {
         if (request.plant() != null)       employee.setPlant(request.plant());
         // email: update emp_email if provided (LDAP/Non-LDAP identifier change)
         if (request.email() != null && !request.email().isBlank()) {
+            // Package C: validate only a CHANGED value, so re-saving an employee whose existing (legacy) email
+            // is malformed is never blocked by the unrelated edit; existing rows are not rewritten.
+            if (!request.email().equals(employee.getEmail())) {
+                EmployeeEmailValidator.validate(request.email());
+            }
             employee.setEmail(request.email());
         }
         employee.setLastModifiedDate(LocalDate.now());
