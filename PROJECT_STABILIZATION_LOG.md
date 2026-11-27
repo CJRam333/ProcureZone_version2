@@ -3753,3 +3753,40 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
 - **Verification:** `mvn test` 144 tests, 1 failure (`AuthControllerIntegrationTest`, login 401, pre-existing on HEAD); `tsc -b` passes;
   ESLint on the two edited pages is identical to HEAD (12 problems before and after). Throw-away-DB real-flow run not repeated for this
   follow-up (annotation + filter-chain + UI-hide change only; the 91-check run from the earlier entry covered the same filter-chain mechanism).
+
+## 2026-11-27 — Mail to the raiser plus direct links (committed locally on branch `mail-links`, NOT pushed, NOT deployed)
+- **Branch:** `mail-links`, created from `auth/employee-only-login` at `1b08d9c`. Nothing pushed, UAT untouched. This feature only adds mail and
+  links: nobody's approval rights changed (no guard, role check or routing decision was touched).
+- **Raiser tracking mail.** On every workflow event the raiser also gets a mail saying what happened and who holds it now.
+  Indent: submitted, RM approved, HOD approved, Procurement reject (new: it sent nothing before); RM / HOD reject and procurement
+  status change already went to the raiser (existing templates, now with the link). Issue note: created, RM approved, returned (new: no
+  mail at all before); RM reject, issued and Stores reject already went to the raiser (existing templates, now with the link).
+  New templates (V63, insert-only): `INDENT_RAISER_UPDATE`, `ISSUE_NOTE_RAISER_UPDATE`.
+- **Next-actor mail** (RM, HOD, Procurement, Stores) now says "<raiser> raised indent / issue note X ..." through new templates
+  `INDENT_ACTION_REQUIRED` and `ISSUE_NOTE_ACTION_REQUIRED` (the old `INDENT_L1_APPROVED` / `INDENT_L2_APPROVED` / `ISSUE_NOTE_RM_APPROVED`
+  were addressed "Dear <creator>, your ..." although sent to the HOD / Procurement / Stores). The old codes stay in the database, unused.
+  The raiser is no longer CC'd on the next actor's mail (they have their own); the Supervisor's / HOD's own-note mail to Stores
+  (`ISSUE_NOTE_AUTO_TO_STORES`) no longer CCs the creator for the same reason. Same recipients otherwise (RM CC on the Procurement mail kept).
+- **Direct link in EVERY indent and issue-note mail.** Built inside `EmailService` from the document reference every such mail already
+  carries (Package C item 4), so no send can forget it: `<APP_BASE_URL>/indents/<id>` and `<APP_BASE_URL>/issue-notes/<id>` (the real routes
+  in `router.tsx`). A button AND the full URL as visible text under it. Only the numeric id is in the link: no token, no query. Existing
+  templates (8) get a `${linkBlock}` placeholder through a guarded UPDATE in V63 that only inserts it before the closing paragraph.
+- **Base URL:** `app.base-url` (env `APP_BASE_URL`). Unset or not an http(s) URL: WARN at startup and mails go out WITHOUT a link; a link
+  is never built from a guessed host. UAT: `APP_BASE_URL=http://172.16.9.158`.
+- **Login redirect.** `ProtectedRoute` already passed the wanted page as router state but `LoginPage` ignored it and went to `/dashboard`.
+  Now `LoginPage` returns to it (`utils/safeRedirect.ts`: relative in-app paths only, no scheme / `//host` / backslash / control chars,
+  never `/login`). A forced logout on a server-side 401 remembers the page too (sessionStorage). Access still needs the login and the same guards.
+- **No duplicates:** if the raiser is also a next-actor recipient they get ONE mail; the raiser is never CC'd on a next-actor mail.
+  **Raiser without a valid name@domain** (12 non-LDAP accounts use a username): the raiser mail is skipped with one INFO line; the next
+  actor's mail is never skipped. The same check now guards the existing raiser-bound mails (reject, status change, cancel, issued).
+- **A mail failure never blocks the action** (every send is wrapped); **the MAIL_REDIRECT_* policy applies to every new mail** (all go
+  through `EmailService.sendEmail`); every new row carries `log_reference_type` / `log_reference_id`.
+- **Migration V63** (data only): 4 INSERTs guarded by NOT EXISTS + 1 UPDATE guarded by NOT LIKE. No constraint, no key, no column.
+  Re-running it twice left `tbl_email_template` byte-identical (table checksum unchanged).
+- **Also changed:** issue-note mails now show real names instead of "User #id" / "Dept #id" (the new mails need them).
+- **Verification:** `mvn compile` and `mvn test` (195 tests, 1 failure: the known `AuthControllerIntegrationTest`, login 401, pre-existing; 51 new tests),
+  `tsc -b` and `vite build` pass; ESLint on the changed frontend files identical to HEAD (only the pre-existing unused `FaBox`). Real flow on a throw-away copy of the local
+  DB with the real jar (`APP_BASE_URL=http://172.16.9.158`, redirect fail-closed): 60 of 60 checks, 39 mail rows; a second start WITHOUT
+  APP_BASE_URL showed the WARN and link-less mails. `seeds_indent` unchanged (row counts and table checksums).
+- **UAT setup:** set `APP_BASE_URL=http://172.16.9.158` in the service environment. Without it nothing breaks; mails just have no link.
+  Flyway applies V63 at startup (data only). `MAIL_REDIRECT_*` is unchanged.
