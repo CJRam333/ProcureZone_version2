@@ -21,6 +21,8 @@ import java.util.stream.Collectors;
 public class EmployeeReportingService {
 
     private final EmployeeReportingRepository employeeReportingRepository;
+    // Package C: the ONE place that enforces the reporting-line rules on every write.
+    private final ReportingLineValidator reportingLineValidator;
     private static final int MAX_HIERARCHY_DEPTH = 20; // Prevent infinite loops
 
     @Transactional
@@ -40,6 +42,17 @@ public class EmployeeReportingService {
         if (wouldCreateCircularReference(request.getSubordinateEmployeeNumber(),
                 request.getSupervisorEmployeeNumber())) {
             throw new RuntimeException("This would create a circular reporting structure");
+        }
+
+        // Package C: reporting-line rules (no self-reporting, supervisor must have an HOD holding Department
+        // Head, no loops, depth exactly user -> RM -> HOD). Creating an INACTIVE row retires the current
+        // manager below, so that case is validated as a removal.
+        int newStatus = request.getStatus() != null ? request.getStatus() : 1;
+        if (newStatus == 1) {
+            reportingLineValidator.validateAssignment(request.getSubordinateEmployeeNumber(),
+                    request.getSupervisorEmployeeNumber());
+        } else {
+            reportingLineValidator.validateRemoval(request.getSubordinateEmployeeNumber());
         }
 
         // Single-supervisor invariant: retire any existing active reporting row(s) for this
@@ -203,6 +216,27 @@ public class EmployeeReportingService {
         EmployeeReporting reporting = employeeReportingRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Reporting relationship not found with id: " + id));
 
+        // Package C: validate the row as it will be AFTER this update (new supervisor and/or new status).
+        int newStatus = request.getStatus() != null ? request.getStatus() : reporting.getStatus();
+        Integer newSupervisor = request.getSupervisorEmployeeNumber() != null
+                ? request.getSupervisorEmployeeNumber() : reporting.getSupervisorEmployeeNumber();
+        boolean wasActive = reporting.getStatus() != null && reporting.getStatus() == 1;
+        boolean supervisorChanged = !newSupervisor.equals(reporting.getSupervisorEmployeeNumber());
+        if (newStatus == 1 && (supervisorChanged || !wasActive)) {
+            reportingLineValidator.validateAssignment(reporting.getSubordinateEmployeeNumber(), newSupervisor);
+            // exactly one ACTIVE manager per user: refuse to make this row active while another one is
+            boolean otherActive = employeeReportingRepository
+                    .findActiveSupervisorRows(reporting.getSubordinateEmployeeNumber()).stream()
+                    .anyMatch(r -> !r.getId().equals(reporting.getId()));
+            if (otherActive) {
+                throw new IllegalArgumentException(ReportingLineValidator.PREFIX + "employee "
+                        + reporting.getSubordinateEmployeeNumber() + " already has another active manager "
+                        + "(exactly one is allowed). Deactivate that row first, or change it instead.");
+            }
+        } else if (newStatus != 1 && wasActive) {
+            reportingLineValidator.validateRemoval(reporting.getSubordinateEmployeeNumber());
+        }
+
         if (request.getSupervisorEmployeeNumber() != null) {
             // Validate no circular reference with new supervisor
             if (wouldCreateCircularReference(reporting.getSubordinateEmployeeNumber(),
@@ -231,6 +265,11 @@ public class EmployeeReportingService {
     public void deleteReportingRelationship(Integer id) {
         EmployeeReporting reporting = employeeReportingRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Reporting relationship not found with id: " + id));
+
+        // Package C: an RM must not lose their HOD while they still manage people.
+        if (reporting.getStatus() != null && reporting.getStatus() == 1) {
+            reportingLineValidator.validateRemoval(reporting.getSubordinateEmployeeNumber());
+        }
 
         reporting.setStatus(0);
         reporting.setLastModifiedDate(LocalDate.now());

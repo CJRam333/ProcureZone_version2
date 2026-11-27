@@ -64,6 +64,8 @@ public class EmployeeService {
     private final LocationRepository locationRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmployeeReportingRepository employeeReportingRepository;
+    // Package C: the ONE place that enforces the reporting-line rules on every write.
+    private final com.nslindia.procurezone.service.ReportingLineValidator reportingLineValidator;
     private final CompanyEmployeeRepository companyEmployeeRepository;
     private final CompanyRepository companyRepository;
 
@@ -77,7 +79,8 @@ public class EmployeeService {
             PasswordEncoder passwordEncoder,
             EmployeeReportingRepository employeeReportingRepository,
             CompanyEmployeeRepository companyEmployeeRepository,
-            CompanyRepository companyRepository) {
+            CompanyRepository companyRepository,
+            com.nslindia.procurezone.service.ReportingLineValidator reportingLineValidator) {
 
         this.employeeRepository = employeeRepository;
         this.userRepository = userRepository;
@@ -89,6 +92,7 @@ public class EmployeeService {
         this.employeeReportingRepository = employeeReportingRepository;
         this.companyEmployeeRepository = companyEmployeeRepository;
         this.companyRepository = companyRepository;
+        this.reportingLineValidator = reportingLineValidator;
     }
 
     /* ================= CREATE ================= */
@@ -182,6 +186,9 @@ public class EmployeeService {
 
         // Create reporting relationship in tbl_map_emp_reporting
         if (request.reportingManagerId() != null && request.reportingManagerId() > 0) {
+            // Package C: reporting-line rules (roles above are already saved in this transaction, so a new
+            // Department Head is recognised as one). A violation rolls the whole employee creation back.
+            reportingLineValidator.validateAssignment(employee.getEmployeeNumber(), request.reportingManagerId());
             // Single-supervisor invariant: retire any existing active row(s) first (a new employee
             // normally has none, but this keeps the "exactly one active row" guarantee everywhere).
             employeeReportingRepository.deactivateActiveSupervisors(employee.getEmployeeNumber());
@@ -394,7 +401,20 @@ public class EmployeeService {
         }
 
         // Reporting manager update: null = no change, 0 = remove, positive = set/replace.
-        if (request.reportingManagerId() != null) {
+        // Package C: an edit form re-sends the CURRENT manager on every save. When it is unchanged (exactly
+        // one active row, same manager) nothing is rewritten and nothing is validated, so an unrelated edit
+        // is never blocked by an existing bad row elsewhere in the chain.
+        boolean managerUnchanged = request.reportingManagerId() != null && request.reportingManagerId() > 0
+                && employeeReportingRepository.findActiveSupervisors(employee.getEmployeeNumber()).size() == 1
+                && request.reportingManagerId().equals(
+                        employeeReportingRepository.findActiveSupervisors(employee.getEmployeeNumber()).get(0));
+        if (request.reportingManagerId() != null && !managerUnchanged) {
+            // Package C: reporting-line rules for a real change (set / replace / remove).
+            if (request.reportingManagerId() > 0) {
+                reportingLineValidator.validateAssignment(employee.getEmployeeNumber(), request.reportingManagerId());
+            } else {
+                reportingLineValidator.validateRemoval(employee.getEmployeeNumber());
+            }
             // Deactivate ALL existing active reporting row(s) for this employee (single-supervisor
             // invariant + defensive against any stray duplicate), then insert the new one.
             employeeReportingRepository.deactivateActiveSupervisors(employee.getEmployeeNumber());
