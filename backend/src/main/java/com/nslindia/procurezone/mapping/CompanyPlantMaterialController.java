@@ -9,6 +9,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -45,6 +46,9 @@ public class CompanyPlantMaterialController {
      * Create a new Company-Plant-Material mapping
      */
     @PostMapping
+    // Package C: STOCK IS LOCKED. Stock changes only through the SAP CSV import (MaterialImportService);
+    // this endpoint used to let ANY authenticated user create / change / deactivate stock rows.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<CompanyPlantMaterialResponse> createMapping(
             @Valid @RequestBody CompanyPlantMaterialRequest request,
             Authentication authentication) {
@@ -56,6 +60,9 @@ public class CompanyPlantMaterialController {
      * Update an existing Company-Plant-Material mapping
      */
     @PutMapping("/{id}")
+    // Package C: STOCK IS LOCKED. Stock changes only through the SAP CSV import (MaterialImportService);
+    // this endpoint used to let ANY authenticated user create / change / deactivate stock rows.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<CompanyPlantMaterialResponse> updateMapping(
             @PathVariable Integer id,
             @Valid @RequestBody CompanyPlantMaterialRequest request,
@@ -68,6 +75,9 @@ public class CompanyPlantMaterialController {
      * Deactivate a Company-Plant-Material mapping
      */
     @DeleteMapping("/{id}")
+    // Package C: STOCK IS LOCKED. Stock changes only through the SAP CSV import (MaterialImportService);
+    // this endpoint used to let ANY authenticated user create / change / deactivate stock rows.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<Void> deactivateMapping(
             @PathVariable Integer id,
             Authentication authentication) {
