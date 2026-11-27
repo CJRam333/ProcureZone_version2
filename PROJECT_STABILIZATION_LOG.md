@@ -3731,3 +3731,25 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
   denied in the filter chain). Scratch DB dropped; `seeds_indent` unchanged (row counts and table checksums incl. flyway history and templates).
 - **Before deploy (UAT):** run `docs/investigation/PACKAGE_C_UAT_READONLY_CHECKS.sql` (C1-C12). On the snapshot: 3 HODs report to someone (C2), 4 RMs
   have a broken manager (C3), 17 Plant Manager holders (C4), 3 old-code rejected rows (C5), 15 Stores-role holders (C12).
+
+## 2026-11-27 — Package C follow-up: remaining stock writers locked, item 9 recorded as pending (committed locally on `package-c`, NOT pushed, NOT deployed)
+- **Decision recorded (item 9, Stores role name): PENDING A BUSINESS DECISION. Nothing changed.** Role 12 is spelled `IissueConfirm` in
+  `tbl_roles_master`; `RoleNormalizer` yields `IISSUECONFIRM`, so `hasRole('ISSUECONFIRM')` matches nobody and Stores works through the
+  PROCUREMENT role. Mapping both spellings would give the 15 active holders (19 active role rows) access BEYOND issue-note Stores actions:
+  dashboard (6 of 15), GRN list + export (6), issue-note list / export (8), company-wide issue-note visibility (13). The spelling is NOT
+  mapped and no role data was edited. Needs an owner decision: (a) map both spellings and accept that access, (b) map and also restrict
+  the ISSUECONFIRM list scope / dashboard / GRN, or (c) leave as is. Decision input: UAT query C12.
+- **Stock writers locked (403 for everyone, with tests).** `POST /api/v1/inventory/adjustment` (was FLOORINCHARGE / GOODSINCHARGE / ADMIN /
+  SUPERADMIN; wrote the `tbl_inventory_*` ledger via `adjustStock`) and `POST` / `PUT` / `DELETE /api/v1/company-location-materials` (edited a
+  location's material quantity). Both enforced twice: `@PreAuthorize("denyAll()")` on the controller methods AND `denyAll` in `SecurityConfig`
+  (so the answer is 403 whatever the request body). Reads of both are untouched. Frontend: the Adjust Stock button (Inventory list) and the
+  add form + delete button of the Location Material Mapping tab are hidden; the tab stays as a read-only view. Tests added to
+  `GhostingAndStockLockTest` (adjustment locked, all three location-material writes locked and reads open, plus a guard over every known
+  stock writer and the filter-chain rules).
+- **Left as is, on purpose (noted): `GRNService.java:284` `inventoryService.addStock` on GRN final approval.** It is still the one app path
+  that writes the `tbl_inventory_balance` / `tbl_inventory_transaction` ledger (a failure there throws and rolls the approval back). Not
+  touched in this package. Stock available to issue notes still comes only from `tbl_map_company_plant_material` (SAP CSV import), so this
+  ledger and the issue-note stock are two separate numbers. UAT query C9 shows the ledger row counts.
+- **Verification:** `mvn test` 144 tests, 1 failure (`AuthControllerIntegrationTest`, login 401, pre-existing on HEAD); `tsc -b` passes;
+  ESLint on the two edited pages is identical to HEAD (12 problems before and after). Throw-away-DB real-flow run not repeated for this
+  follow-up (annotation + filter-chain + UI-hide change only; the 91-check run from the earlier entry covered the same filter-chain mechanism).
