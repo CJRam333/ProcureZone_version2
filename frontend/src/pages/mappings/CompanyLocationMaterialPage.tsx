@@ -52,6 +52,9 @@ interface CompanyLocationMaterial {
     materialDescription?: string;
 }
 
+// Package C: POST/PUT/DELETE /company-location-materials answer 403, so the add form and delete button are hidden.
+const LOCATION_MATERIAL_WRITES_LOCKED = true;
+
 interface CompanyLocationMaterialPageProps {
     embedded?: boolean;
 }
@@ -213,7 +216,9 @@ const CompanyLocationMaterialPage: React.FC<CompanyLocationMaterialPageProps> = 
                 </Alert>
             )}
 
-            {/* Add New Mapping */}
+            {/* Add New Mapping. Package C: the write endpoints answer 403 (stock is changed only by the SAP import),
+                so the add form and the delete button are hidden; this tab is a read-only view. */}
+            {!LOCATION_MATERIAL_WRITES_LOCKED && (
             <Card className="mb-4">
                 <Card.Header>
                     <h5 className="mb-0">
@@ -280,6 +285,7 @@ const CompanyLocationMaterialPage: React.FC<CompanyLocationMaterialPageProps> = 
                     </Row>
                 </Card.Body>
             </Card>
+            )}
 
             {/* Current Mappings */}
             <Card>
@@ -329,6 +335,7 @@ const CompanyLocationMaterialPage: React.FC<CompanyLocationMaterialPageProps> = 
                                             </td>
                                             <td>{mapping.materialDescription || materials.find(m => m.id === mapping.materialId)?.description}</td>
                                             <td className="text-center">
+                                                {!LOCATION_MATERIAL_WRITES_LOCKED && (
                                                 <Button
                                                     variant="outline-danger"
                                                     size="sm"
@@ -337,6 +344,7 @@ const CompanyLocationMaterialPage: React.FC<CompanyLocationMaterialPageProps> = 
                                                 >
                                                     <FaTrash />
                                                 </Button>
+                                                )}
                                             </td>
                                         </tr>
                                     ))

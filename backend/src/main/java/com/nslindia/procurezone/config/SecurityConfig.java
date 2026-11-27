@@ -51,6 +51,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/v1/plant-materials/**").denyAll()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/plant-materials/**").denyAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/indents/*/hold", "/api/v1/indents/*/resume").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/adjustment").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/company-location-materials/**").denyAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/company-location-materials/**").denyAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/company-location-materials/**").denyAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

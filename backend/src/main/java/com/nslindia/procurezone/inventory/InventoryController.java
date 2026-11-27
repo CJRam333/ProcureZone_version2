@@ -187,9 +187,11 @@ public class InventoryController {
 
         /**
          * 6. POST - Stock adjustment (add or deduct)
+         * Package C: LOCKED (403 for everyone). Stock changes only through the SAP CSV import; a manual
+         * add/deduct here would write the empty tbl_inventory_* ledger that nothing reconciles.
          */
         @PostMapping("/adjustment")
-        @PreAuthorize("hasAnyRole('FLOORINCHARGE', 'GOODSINCHARGE', 'ADMIN', 'SUPERADMIN')")
+        @PreAuthorize("denyAll()")
         public ResponseEntity<Map<String, Object>> stockAdjustment(
                         @Valid @RequestBody StockAdjustmentRequest request) {
 

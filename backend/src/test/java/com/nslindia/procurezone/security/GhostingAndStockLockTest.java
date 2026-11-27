@@ -127,4 +127,58 @@ class GhostingAndStockLockTest {
         // reads are untouched
         assertFalse("denyAll()".equals(pre(method(c, "getAllMappings"))));
     }
+
+    @Test
+    void manualStockAdjustmentIsLocked() throws Exception {
+        Class<?> c = Class.forName("com.nslindia.procurezone.inventory.InventoryController");
+        assertEquals("denyAll()", pre(method(c, "stockAdjustment")));
+        // the read-only stock endpoints keep their role checks
+        assertFalse("denyAll()".equals(pre(method(c, "getStockView"))));
+        assertFalse("denyAll()".equals(pre(method(c, "getInventory"))));
+    }
+
+    @Test
+    void companyLocationMaterialWritesAreLockedButReadsStay() throws Exception {
+        Class<?> c = Class.forName("com.nslindia.procurezone.mapping.CompanyLocationMaterialController");
+        int writes = 0;
+        for (Method m : c.getDeclaredMethods()) {
+            if (m.isAnnotationPresent(PostMapping.class) || m.isAnnotationPresent(PutMapping.class)
+                    || m.isAnnotationPresent(DeleteMapping.class)) {
+                writes++;
+                assertEquals("denyAll()", pre(m), m.getName());
+            } else if (m.isAnnotationPresent(GetMapping.class)) {
+                assertFalse("denyAll()".equals(pre(m)), m.getName() + " (read) must stay open");
+            }
+        }
+        assertEquals(3, writes, "POST, PUT, DELETE");
+    }
+
+    @Test
+    void everyStockWriteEndpointIsLockedAcrossAllControllers() throws Exception {
+        // Guard: any NEW controller write whose path mentions stock/inventory/material quantity must be a conscious
+        // decision. Known stock writers and their required state:
+        java.util.Map<String, String> locked = java.util.Map.of(
+                "CompanyPlantMaterialController", "createMapping,updateMapping,deactivateMapping",
+                "CompanyLocationMaterialController", "createMapping,updateMapping,deactivateMapping",
+                "InventoryController", "stockAdjustment");
+        for (var e : locked.entrySet()) {
+            Class<?> c = null;
+            for (Class<?> k : controllers()) {
+                if (k.getSimpleName().equals(e.getKey())) {
+                    c = k;
+                }
+            }
+            assertTrue(c != null, "controller not found: " + e.getKey());
+            for (String name : e.getValue().split(",")) {
+                assertEquals("denyAll()", pre(method(c, name)), e.getKey() + "." + name);
+            }
+        }
+        // And the filter chain denies them too, whatever the body (method security runs after body validation).
+        String security = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/com/nslindia/procurezone/config/SecurityConfig.java"));
+        assertTrue(security.contains("HttpMethod.POST, \"/api/v1/inventory/adjustment\""), "adjustment");
+        for (String verb : new String[] { "POST", "PUT", "DELETE" }) {
+            assertTrue(security.contains("HttpMethod." + verb + ", \"/api/v1/company-location-materials/**\""), verb);
+        }
+    }
 }

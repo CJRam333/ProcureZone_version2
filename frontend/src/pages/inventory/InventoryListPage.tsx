@@ -27,6 +27,9 @@ import { PageHeader, DataTable, StatusBadge } from '../../components/common';
 import { inventoryApi, getErrorMessage } from '../../api';
 import { useAuth } from '../../contexts/AuthContext';
 
+// Package C: POST /inventory/adjustment answers 403, so the Adjust Stock button is hidden.
+const STOCK_ADJUSTMENT_LOCKED = true;
+
 interface InventoryFilters {
   search: string;
   stockStatus: string;
@@ -196,7 +199,9 @@ const InventoryListPage: React.FC = () => {
           >
             <FaHistory />
           </Button>
-          {hasAnyRole(['ADMIN', 'FLOORINCHARGE', 'GOODSINCHARGE', 'SUPERADMIN']) && (
+          {/* Package C: POST /inventory/adjustment answers 403 (stock changes only through the SAP import),
+              so the Adjust Stock button is not offered. */}
+          {!STOCK_ADJUSTMENT_LOCKED && hasAnyRole(['ADMIN', 'FLOORINCHARGE', 'GOODSINCHARGE', 'SUPERADMIN']) && (
             <Button
               variant="outline-secondary"
               size="sm"

@@ -28,7 +28,10 @@ public class CompanyLocationMaterialController {
         return ResponseEntity.ok(service.getAllMappings(org.springframework.data.domain.PageRequest.of(page, size)));
     }
 
+    // Package C: the three writes below are LOCKED (403 for everyone); they edit a location's material quantity.
+    // Reads stay open to the roles on the class.
     @PostMapping
+    @PreAuthorize("denyAll()")
     public ResponseEntity<CompanyLocationMaterialResponse> createMapping(
             @Valid @RequestBody CompanyLocationMaterialRequest request,
             Authentication authentication) {
@@ -38,6 +41,7 @@ public class CompanyLocationMaterialController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("denyAll()")
     public ResponseEntity<CompanyLocationMaterialResponse> updateMapping(
             @PathVariable Integer id,
             @Valid @RequestBody CompanyLocationMaterialRequest request,
@@ -47,6 +51,7 @@ public class CompanyLocationMaterialController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("denyAll()")
     public ResponseEntity<Void> deactivateMapping(
             @PathVariable Integer id,
             Authentication authentication) {
