@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -91,9 +92,87 @@ public class EmailService {
      */
     private static final int RETRY_LIMIT_REACHED = 3;
 
+    /** Why a mail that had recipients was not sent at all (recorded in the FAILED audit row). */
+    static final String NO_VALID_RECIPIENT = "no valid recipient";
+
+    /**
+     * The recipients that survive the format check (UAT round 2, M4). One bad address - for example the account whose
+     * login is the plain username "bharath.n", which is not an email address - used to make the SMTP server reject the
+     * WHOLE message, so none of the other recipients got it. Now each address in To / CC / BCC is checked with the same
+     * rule as the employee save check (name@dotted-domain) and only the valid ones are sent to.
+     */
+    private record Screened(List<String> to, List<String> cc, List<String> bcc, int skipped) {
+        boolean hasAnyValid() {
+            return !(to.isEmpty() && cc.isEmpty() && bcc.isEmpty());
+        }
+    }
+
     /** What actually goes on the wire for one request (after the redirect policy has been applied). */
     private record Delivery(List<String> to, List<String> cc, List<String> bcc, String subject,
             boolean redirected, boolean blocked) {
+    }
+
+    /**
+     * Checks every To / CC / BCC address and keeps the valid ones, trimmed. One INFO line per skipped address says
+     * which field it was in and why. A To list with no valid address but with valid CC addresses sends to those (they
+     * become the To), so one bad address never stops the others. The audit row is NOT touched: it keeps the real
+     * recipients, the skipped ones included.
+     */
+    private Screened screenRecipients(EmailRequest request) {
+        int[] skipped = { 0 };
+        List<String> to = validOnly("To", request.getTo(), request, skipped);
+        List<String> cc = validOnly("CC", request.getCc(), request, skipped);
+        List<String> bcc = validOnly("BCC", request.getBcc(), request, skipped);
+        if (to.isEmpty() && request.getTo() != null && !request.getTo().isEmpty() && !cc.isEmpty()) {
+            log.info("[EMAIL-RECIPIENT] template={} ref={}/{}: no valid To address remains, so the valid CC address(es) "
+                    + "receive it as To", request.getTemplateCode(), request.getReferenceType(), request.getReferenceId());
+            to = cc;
+            cc = List.of();
+        }
+        return new Screened(to, cc, bcc, skipped[0]);
+    }
+
+    private List<String> validOnly(String field, List<String> addresses, EmailRequest request, int[] skipped) {
+        List<String> valid = new ArrayList<>();
+        if (addresses == null) {
+            return valid;
+        }
+        for (String address : addresses) {
+            String why = invalidReason(address);
+            if (why == null) {
+                valid.add(address.trim());
+            } else {
+                skipped[0]++;
+                log.info("[EMAIL-RECIPIENT] skipped invalid {} address '{}' (template={} ref={}/{}): {}", field,
+                        address, request.getTemplateCode(), request.getReferenceType(), request.getReferenceId(), why);
+            }
+        }
+        return valid;
+    }
+
+    /** Null when {@code address} is a valid mail address, else the reason in words. */
+    private static String invalidReason(String address) {
+        if (address == null || address.isBlank()) {
+            return "empty address";
+        }
+        if (WorkflowMailRules.isValidEmail(address)) {
+            return null;
+        }
+        return address.indexOf('@') < 0
+                ? "no '@' - it looks like a username, not an email address"
+                : "not in the form name@domain.tld";
+    }
+
+    /** Nothing valid to send to: record FAILED "no valid recipient", never call SMTP, never retry (it cannot succeed). */
+    private boolean failNoValidRecipient(EmailRequest request, EmailLog emailLog) {
+        log.warn("[EMAIL-RECIPIENT] {} - NOT sent: template={} ref={}/{} to={} cc={} subject='{}'", NO_VALID_RECIPIENT,
+                request.getTemplateCode(), request.getReferenceType(), request.getReferenceId(), request.getTo(),
+                request.getCc(), request.getSubject());
+        if (emailLog != null) {
+            emailLog.setRetryCount(RETRY_LIMIT_REACHED);
+        }
+        updateEmailLogAsFailed(emailLog, NO_VALID_RECIPIENT);
+        return false;
     }
 
     /**
@@ -193,23 +272,22 @@ public class EmailService {
      *       required" failure still fires instead of being masked by the redirect.</li>
      * </ul>
      */
-    private Delivery resolveDelivery(EmailRequest request) {
+    private Delivery resolveDelivery(EmailRequest request, Screened screened) {
         if (!isRedirectEnabled(redirectEnabledRaw)) {
-            return new Delivery(request.getTo(), request.getCc(), request.getBcc(), request.getSubject(),
+            return new Delivery(screened.to(), screened.cc(), screened.bcc(), request.getSubject(),
                     false, false);
         }
         List<String> redirectTo = parseAddressList(redirectToRaw);
         if (redirectTo.isEmpty()) {
             return new Delivery(null, null, null, request.getSubject(), false, true);
         }
-        boolean hasTo = request.getTo() != null && !request.getTo().isEmpty();
-        String realTo = hasTo ? String.join(", ", request.getTo()) : "-";
-        String realCc = request.getCc() != null && !request.getCc().isEmpty()
-                ? String.join(", ", request.getCc()) : "-";
+        boolean hasTo = !screened.to().isEmpty();
+        String realTo = hasTo ? String.join(", ", screened.to()) : "-";
+        String realCc = !screened.cc().isEmpty() ? String.join(", ", screened.cc()) : "-";
         String subject = ("[TEST -> to: " + realTo + "; cc: " + realCc + "] "
                 + (request.getSubject() != null ? request.getSubject() : "")).replaceAll("[\\r\\n]+", " ");
         log.info("[EMAIL-REDIRECT] template={} real to={} cc={} bcc={} -> redirected to {}",
-                request.getTemplateCode(), request.getTo(), request.getCc(), request.getBcc(), redirectTo);
+                request.getTemplateCode(), screened.to(), screened.cc(), screened.bcc(), redirectTo);
         return new Delivery(hasTo ? redirectTo : request.getTo(), null, null, subject, true, false);
     }
 
@@ -360,7 +438,11 @@ public class EmailService {
 
         // Recipient redirect (default ON, fail-closed). The audit row above was built from the REAL
         // recipients and keeps them; only what goes on the wire is replaced.
-        Delivery delivery = resolveDelivery(request);
+        Screened screened = screenRecipients(request);
+        if (request.getTo() != null && !request.getTo().isEmpty() && !screened.hasAnyValid()) {
+            return failNoValidRecipient(request, emailLog);
+        }
+        Delivery delivery = resolveDelivery(request, screened);
         if (delivery.blocked()) {
             return blockByRedirectPolicy(request, emailLog);
         }
@@ -782,7 +864,11 @@ public class EmailService {
 
         // Recipient redirect — same policy as sendEmail (default ON, fail-closed; audit row keeps the
         // real recipients).
-        Delivery delivery = resolveDelivery(request);
+        Screened screened = screenRecipients(request);
+        if (request.getTo() != null && !request.getTo().isEmpty() && !screened.hasAnyValid()) {
+            return failNoValidRecipient(request, emailLog);
+        }
+        Delivery delivery = resolveDelivery(request, screened);
         if (delivery.blocked()) {
             return blockByRedirectPolicy(request, emailLog);
         }
