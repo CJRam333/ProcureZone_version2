@@ -136,7 +136,7 @@ public class IndentController {
      * Export indents as Excel or CSV, respecting the same filters AND role-visibility as the
      * list endpoint (the service routes through the scoped filterIndents()). Available to every
      * role that can view the list — you can only export what you can already see.
-     * GET /api/v1/indents/export?format=xlsx|csv&search=...&status=...&...
+     * GET /api/v1/indents/export?format=excel|csv&search=...&status=...&...  (at most 50,000 rows)
      */
     @GetMapping("/export")
     @PreAuthorize("hasAnyRole('DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
@@ -173,7 +173,8 @@ public class IndentController {
                   .append(csv(r.displayStatus() != null ? r.displayStatus() : r.statusName())).append(',')
                   .append(r.detailsCount() != null ? r.detailsCount() : 0).append('\n');
             }
-            byte[] bytes = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            // UTF-8 with a byte-order mark so Excel opens names and symbols correctly.
+            byte[] bytes = ("\uFEFF" + sb).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             return ResponseEntity.ok()
                     .header("Content-Disposition", "attachment; filename=\"indents-" + java.time.LocalDate.now() + ".csv\"")
                     .header("Content-Type", "text/csv; charset=UTF-8")

@@ -6,8 +6,14 @@ import { FaFileExcel, FaFileCsv, FaSearch, FaSync } from 'react-icons/fa';
 import { PageHeader } from '../../components/common';
 import { departmentsApi, getErrorMessage } from '../../api';
 import apiClient from '../../api/client';
-import { useAuth } from '../../contexts/AuthContext';
 import { INDENT_STATUS_COLORS } from '../../constants/indentStatus';
+import {
+  filenameFromDisposition,
+  pageTotal,
+  REPORT_FORMATS,
+  REPORT_MAX_ROWS,
+  reportParams,
+} from '../../utils/reportFilters';
 
 const STATUS_OPTIONS = [
   { value: '', label: 'All Statuses' },
@@ -20,8 +26,6 @@ const STATUS_OPTIONS = [
 ];
 
 const IndentReportPage: React.FC = () => {
-  const { hasAnyRole } = useAuth();
-  const canExport = hasAnyRole(['SUPERADMIN', 'ADMIN']);
 
   const today = format(new Date(), 'yyyy-MM-dd');
   const thirtyDaysAgo = format(subDays(new Date(), 30), 'yyyy-MM-dd');
@@ -31,6 +35,8 @@ const IndentReportPage: React.FC = () => {
   const [departmentId, setDepartmentId] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const { data: departments } = useQuery({
     queryKey: ['departments'],
@@ -49,29 +55,44 @@ const IndentReportPage: React.FC = () => {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['indent-report', filterParams],
     queryFn: async () => {
-      const params = new URLSearchParams();
-      if (fromDate) params.set('fromDate', fromDate);
-      if (toDate) params.set('toDate', toDate);
-      if (departmentId) params.set('departmentId', departmentId);
-      params.set('page', String(page));
-      params.set('size', '20');
-      const res = await apiClient.get(`/indents?${params}`);
+      // the same filter parameters the download uses (reportParams), so screen and file always agree
+      const res = await apiClient.get('/indents', {
+        params: { ...reportParams({ fromDate, toDate, departmentId }), page, size: 20 },
+      });
       return res.data;
     },
   });
 
-  const handleExport = (fmt: 'excel' | 'csv') => {
-    const params = new URLSearchParams({ format: fmt });
-    if (fromDate) params.set('fromDate', fromDate);
-    if (toDate) params.set('toDate', toDate);
-    if (departmentId) params.set('departmentId', departmentId);
-    const url = `/api/v1/indents/export?${params}`;
-    window.open(url, '_blank');
+  // Authenticated download of exactly the filtered result on screen (R16). The request carries the login
+  // token (a plain window.open cannot), and the server applies the same role scope and filters as the list.
+  const handleExport = async (kind: 'excel' | 'csv') => {
+    setExportError(null);
+    setExporting(true);
+    try {
+      const res = await apiClient.get('/indents/export', {
+        params: { ...reportParams({ fromDate, toDate, departmentId }), format: REPORT_FORMATS.indent[kind] },
+        responseType: 'blob',
+      });
+      const fallback = 'indents-' + today + (kind === 'csv' ? '.csv' : '.xlsx');
+      const name = filenameFromDisposition(res.headers['content-disposition'], fallback);
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setExportError(getErrorMessage(e));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const indents: any[] = data?.content || [];
   const totalPages: number = data?.totalPages || 0;
-  const totalItems: number = data?.totalItems || 0;
+  const totalItems: number = pageTotal(data);
 
   return (
     <div>
@@ -119,22 +140,24 @@ const IndentReportPage: React.FC = () => {
       </Card>
 
       {error && <Alert variant="danger">{getErrorMessage(error)}</Alert>}
+      {exportError && <Alert variant="danger" dismissible onClose={() => setExportError(null)}>{exportError}</Alert>}
 
       <Card>
         <Card.Header className="d-flex justify-content-between align-items-center">
           <span>
             Results <Badge bg="secondary">{totalItems}</Badge>
           </span>
-          {canExport && (
-            <div className="d-flex gap-2">
-              <Button size="sm" variant="outline-success" onClick={() => handleExport('excel')}>
-                <FaFileExcel className="me-1" /> Excel
-              </Button>
-              <Button size="sm" variant="outline-secondary" onClick={() => handleExport('csv')}>
-                <FaFileCsv className="me-1" /> CSV
-              </Button>
-            </div>
-          )}
+          <div className="d-flex align-items-center gap-2">
+            <small className="text-muted d-none d-md-inline">
+              Downloads the filtered result (up to {REPORT_MAX_ROWS.toLocaleString('en-IN')} rows)
+            </small>
+            <Button size="sm" variant="outline-success" disabled={exporting} onClick={() => handleExport('excel')}>
+              <FaFileExcel className="me-1" /> Excel
+            </Button>
+            <Button size="sm" variant="outline-secondary" disabled={exporting} onClick={() => handleExport('csv')}>
+              <FaFileCsv className="me-1" /> CSV
+            </Button>
+          </div>
         </Card.Header>
         <Card.Body className="p-0">
           {isLoading ? (

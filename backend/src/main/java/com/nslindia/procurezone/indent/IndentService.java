@@ -488,7 +488,7 @@ public class IndentService {
                                 deptEmpNumbers.addAll(employeeReportingRepository.findSubordinateNumbers(l1Emp));
                         }
                         return indentRepository
-                                        .filterIndentsForCreators(deptEmpNumbers, search, statusId, plantId,
+                                        .filterIndentsForCreators(deptEmpNumbers, search, statusId, departmentId, plantId,
                                                 companyId, fromDate, toDate, approvedStatusId, finalStatusId,
                                                 procurementStatusId, pageable)
                                         .map(this::toIndentListResponse);
@@ -500,7 +500,7 @@ public class IndentService {
                         empNumbers.add(cu.employeeNumber());
                         empNumbers.addAll(employeeReportingRepository.findSubordinateNumbers(cu.employeeNumber()));
                         return indentRepository
-                                        .filterIndentsForCreators(empNumbers, search, statusId, plantId,
+                                        .filterIndentsForCreators(empNumbers, search, statusId, departmentId, plantId,
                                                 companyId, fromDate, toDate, approvedStatusId, finalStatusId,
                                                 procurementStatusId, pageable)
                                         .map(this::toIndentListResponse);
@@ -509,7 +509,7 @@ public class IndentService {
                 // Default non-admin (USER) — own indents only.
                 java.util.List<Integer> ownNumbers = java.util.List.of(cu.employeeNumber());
                 return indentRepository
-                                .filterIndentsForCreators(ownNumbers, search, statusId, plantId,
+                                .filterIndentsForCreators(ownNumbers, search, statusId, departmentId, plantId,
                                         companyId, fromDate, toDate, approvedStatusId, finalStatusId,
                                         procurementStatusId, pageable)
                                 .map(this::toIndentListResponse);

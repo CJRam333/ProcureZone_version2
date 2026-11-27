@@ -559,6 +559,20 @@ public class IssueNoteService {
     @Transactional(readOnly = true)
     public Page<IssueNoteSummaryResponse> getAll(int page, int size,
             String search, Integer approvedStatus, Integer storesByStatus, Integer departmentId) {
+        return getAll(page, size, search, approvedStatus, storesByStatus, departmentId, null, null, null);
+    }
+
+    /**
+     * Same as above plus the report filters: {@code status} (issue_note_status) and an issue-date range
+     * ({@code fromDate} inclusive from 00:00, {@code toDate} inclusive to 23:59:59). Null skips a filter.
+     * Role visibility is exactly the same as the list page.
+     */
+    @Transactional(readOnly = true)
+    public Page<IssueNoteSummaryResponse> getAll(int page, int size,
+            String search, Integer approvedStatus, Integer storesByStatus, Integer departmentId,
+            Integer status, java.time.LocalDate fromDate, java.time.LocalDate toDate) {
+        LocalDateTime fromDt = fromDate != null ? fromDate.atStartOfDay() : null;
+        LocalDateTime toDt = toDate != null ? toDate.atTime(23, 59, 59) : null;
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "issueDate"));
         String normalizedSearch = (search != null && !search.isBlank()) ? search.trim() : null;
 
@@ -575,26 +589,30 @@ public class IssueNoteService {
 
             if (isDeptScoped && cu.deptId() != null) {
                 return issueNoteRepository
-                        .filterIssueNotes(normalizedSearch, approvedStatus, storesByStatus, cu.deptId(), pageable)
+                        .filterIssueNotes(normalizedSearch, approvedStatus, storesByStatus, cu.deptId(),
+                                status, fromDt, toDt, pageable)
                         .map(this::mapToSummaryResponse);
             } else if (isSupervisor && cu.employeeNumber() != null) {
                 java.util.List<Integer> empNumbers = new java.util.ArrayList<>();
                 empNumbers.add(cu.employeeNumber());
                 empNumbers.addAll(employeeReportingRepository.findSubordinateNumbers(cu.employeeNumber()));
                 return issueNoteRepository
-                        .filterIssueNotesForCreators(empNumbers, normalizedSearch, approvedStatus, storesByStatus, pageable)
+                        .filterIssueNotesForCreators(empNumbers, normalizedSearch, approvedStatus, storesByStatus,
+                                departmentId, status, fromDt, toDt, pageable)
                         .map(this::mapToSummaryResponse);
             } else if (isUserOnly && cu.employeeNumber() != null) {
                 java.util.List<Integer> empNumbers = java.util.List.of(cu.employeeNumber());
                 return issueNoteRepository
-                        .filterIssueNotesForCreators(empNumbers, normalizedSearch, approvedStatus, storesByStatus, pageable)
+                        .filterIssueNotesForCreators(empNumbers, normalizedSearch, approvedStatus, storesByStatus,
+                                departmentId, status, fromDt, toDt, pageable)
                         .map(this::mapToSummaryResponse);
             }
             // isGlobal or edge case: fall through to unscoped query.
         }
 
         return issueNoteRepository
-                .filterIssueNotes(normalizedSearch, approvedStatus, storesByStatus, departmentId, pageable)
+                .filterIssueNotes(normalizedSearch, approvedStatus, storesByStatus, departmentId,
+                        status, fromDt, toDt, pageable)
                 .map(this::mapToSummaryResponse);
     }
 
@@ -716,8 +734,20 @@ public class IssueNoteService {
     @Transactional(readOnly = true)
     public List<IssueNoteSummaryResponse> exportAll(
             String search, Integer approvedStatus, Integer storesByStatus, Integer departmentId) {
-        return getAll(0, 50_000, search, approvedStatus, storesByStatus, departmentId).getContent();
+        return exportAll(search, approvedStatus, storesByStatus, departmentId, null, null, null);
     }
+
+    /** Export with the report filters (status + issue-date range); same scope and filters as {@code getAll}. */
+    @Transactional(readOnly = true)
+    public List<IssueNoteSummaryResponse> exportAll(
+            String search, Integer approvedStatus, Integer storesByStatus, Integer departmentId,
+            Integer status, java.time.LocalDate fromDate, java.time.LocalDate toDate) {
+        return getAll(0, EXPORT_MAX_ROWS, search, approvedStatus, storesByStatus, departmentId,
+                status, fromDate, toDate).getContent();
+    }
+
+    /** Upper limit of rows in one export (also stated to users of the report). */
+    public static final int EXPORT_MAX_ROWS = 50_000;
 
     /**
      * Get dashboard statistics

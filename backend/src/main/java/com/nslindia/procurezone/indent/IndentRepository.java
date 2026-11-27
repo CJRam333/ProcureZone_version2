@@ -264,7 +264,9 @@ public interface IndentRepository extends JpaRepository<Indent, Integer> {
         /**
          * Creator-scoped filter for USER and SUPERVISOR visibility.
          * Restricts results to indents whose creator employeeNumber is in empNumbers.
-         * All other optional filters behave identically to filterIndents().
+         * All other optional filters behave identically to filterIndents(). (departmentId was missing here, so
+         * for every creator-scoped role - DEPTHEAD, SUPERVISOR, USER - the Department filter on the list and on
+         * the Indent Report was silently ignored; UAT round 2, R15.)
          */
         @EntityGraph(attributePaths = { "company", "department", "plant", "employee", "status",
                         "approvedStatus", "finalStatus", "procurementStatus" })
@@ -272,6 +274,7 @@ public interface IndentRepository extends JpaRepository<Indent, Integer> {
                         "i.employee.employeeNumber IN :empNumbers AND " +
                         "(:search IS NULL OR LOWER(i.indentNumber) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(i.comments) LIKE LOWER(CONCAT('%', :search, '%'))) AND " +
                         "(:statusId IS NULL OR i.status.id = :statusId) AND " +
+                        "(:departmentId IS NULL OR i.department.id = :departmentId) AND " +
                         "(:plantId IS NULL OR i.plant.id = :plantId) AND " +
                         "(:companyId IS NULL OR i.company.id = :companyId) AND " +
                         "(:fromDate IS NULL OR i.indentDate >= :fromDate) AND " +
@@ -283,6 +286,7 @@ public interface IndentRepository extends JpaRepository<Indent, Integer> {
                         @Param("empNumbers") List<Integer> empNumbers,
                         @Param("search") String search,
                         @Param("statusId") Integer statusId,
+                        @Param("departmentId") Integer departmentId,
                         @Param("plantId") Integer plantId,
                         @Param("companyId") Integer companyId,
                         @Param("fromDate") LocalDateTime fromDate,

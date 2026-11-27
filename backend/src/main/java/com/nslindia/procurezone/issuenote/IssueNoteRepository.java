@@ -163,17 +163,25 @@ public interface IssueNoteRepository extends JpaRepository<IssueNote, Integer> {
                     AND (:approvedStatus IS NULL OR i.approvedStatus = :approvedStatus)
                     AND (:storesByStatus IS NULL OR i.storesByStatus = :storesByStatus)
                     AND (:departmentId   IS NULL OR i.departmentId   = :departmentId)
+                    AND (:status         IS NULL OR i.status         = :status)
+                    AND (:fromDate       IS NULL OR i.issueDate     >= :fromDate)
+                    AND (:toDate         IS NULL OR i.issueDate     <= :toDate)
                 """)
         Page<IssueNote> filterIssueNotes(
                 @Param("search")         String  search,
                 @Param("approvedStatus") Integer approvedStatus,
                 @Param("storesByStatus") Integer storesByStatus,
                 @Param("departmentId")   Integer departmentId,
+                @Param("status")         Integer status,
+                @Param("fromDate")       LocalDateTime fromDate,
+                @Param("toDate")         LocalDateTime toDate,
                 Pageable pageable);
 
         /**
          * Creator-scoped filter for USER and SUPERVISOR visibility.
-         * Restricts to issue notes whose createdBy is in empNumbers.
+         * Restricts to issue notes whose createdBy is in empNumbers. (departmentId, status and the date range were
+         * missing here and from the global query, so the Issue Note Report's Status and date filters never
+         * reached the database and Department was ignored for creator-scoped roles; UAT round 2, R15.)
          */
         @Query("""
                 SELECT i FROM IssueNote i WHERE
@@ -182,12 +190,20 @@ public interface IssueNoteRepository extends JpaRepository<IssueNote, Integer> {
                     AND (:search IS NULL OR LOWER(i.issueNoteNumber) LIKE LOWER(CONCAT('%', :search, '%')))
                     AND (:approvedStatus IS NULL OR i.approvedStatus = :approvedStatus)
                     AND (:storesByStatus IS NULL OR i.storesByStatus = :storesByStatus)
+                    AND (:departmentId   IS NULL OR i.departmentId   = :departmentId)
+                    AND (:status         IS NULL OR i.status         = :status)
+                    AND (:fromDate       IS NULL OR i.issueDate     >= :fromDate)
+                    AND (:toDate         IS NULL OR i.issueDate     <= :toDate)
                 """)
         Page<IssueNote> filterIssueNotesForCreators(
                 @Param("empNumbers")     java.util.List<Integer> empNumbers,
                 @Param("search")         String  search,
                 @Param("approvedStatus") Integer approvedStatus,
                 @Param("storesByStatus") Integer storesByStatus,
+                @Param("departmentId")   Integer departmentId,
+                @Param("status")         Integer status,
+                @Param("fromDate")       LocalDateTime fromDate,
+                @Param("toDate")         LocalDateTime toDate,
                 Pageable pageable);
 
     /**

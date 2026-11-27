@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -46,6 +47,7 @@ public class IssueNoteController {
 
         private final IssueNoteService issueNoteService;
         private final IndentFormMetaService indentFormMetaService;
+        private final com.nslindia.procurezone.masterdata.repository.DepartmentRepository departmentRepository;
 
         /**
          * GET /api/v1/issue-notes/meta
@@ -89,6 +91,7 @@ public class IssueNoteController {
          * Get all issue notes with pagination and filters.
          * approvedStatus + storesByStatus match the two-column workflow (issue_note_approved_status,
          * issue_note_storesby_status). Returns a standard Spring Page so totalElements serialises correctly.
+         * status (issue_note_status) and fromDate/toDate (issue date, inclusive) are the Issue Note Report filters.
          */
         @GetMapping
         @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
@@ -98,10 +101,14 @@ public class IssueNoteController {
                         @RequestParam(required = false) String search,
                         @RequestParam(required = false) Integer approvedStatus,
                         @RequestParam(required = false) Integer storesByStatus,
-                        @RequestParam(required = false) Integer departmentId) {
+                        @RequestParam(required = false) Integer departmentId,
+                        @RequestParam(required = false) Integer status,
+                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate fromDate,
+                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate toDate) {
 
                 return ResponseEntity.ok(issueNoteService.getAll(
-                                page, size, search, approvedStatus, storesByStatus, departmentId));
+                                page, size, search, approvedStatus, storesByStatus, departmentId,
+                                status, fromDate, toDate));
         }
 
         /**
@@ -451,6 +458,7 @@ public class IssueNoteController {
          * the list endpoint (the service routes through the scoped getAll()). Available to every
          * role that can view the list — you can only export what you can already see.
          * GET /api/v1/issue-notes/export?format=xlsx|csv&search=&approvedStatus=&storesByStatus=&departmentId=
+         *     &status=&fromDate=&toDate=   (the Issue Note Report's filters; at most 50,000 rows)
          */
         @GetMapping("/export")
         @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
@@ -459,10 +467,15 @@ public class IssueNoteController {
                         @RequestParam(required = false) String search,
                         @RequestParam(required = false) Integer approvedStatus,
                         @RequestParam(required = false) Integer storesByStatus,
-                        @RequestParam(required = false) Integer departmentId) throws java.io.IOException {
+                        @RequestParam(required = false) Integer departmentId,
+                        @RequestParam(required = false) Integer status,
+                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate fromDate,
+                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate toDate) throws java.io.IOException {
 
                 java.util.List<IssueNoteSummaryResponse> rows =
-                                issueNoteService.exportAll(search, approvedStatus, storesByStatus, departmentId);
+                                issueNoteService.exportAll(search, approvedStatus, storesByStatus, departmentId,
+                                                status, fromDate, toDate);
+                Map<Integer, String> departmentNames = departmentNamesFor(rows);
 
                 if ("csv".equalsIgnoreCase(format)) {
                         StringBuilder sb = new StringBuilder();
@@ -470,13 +483,14 @@ public class IssueNoteController {
                         for (var r : rows) {
                                 sb.append(csv(r.issueNoteNumber())).append(',')
                                   .append(r.issueDate() != null ? r.issueDate().toLocalDate() : "").append(',')
-                                  .append(r.departmentId() != null ? r.departmentId() : "").append(',')
+                                  .append(csv(departmentLabel(r.departmentId(), departmentNames))).append(',')
                                   .append(csv(r.issuedTo())).append(',')
                                   .append(csv(r.statusDescription())).append(',')
                                   .append(r.lineItemCount() != null ? r.lineItemCount() : 0).append(',')
                                   .append(r.totalAmount() != null ? r.totalAmount() : "0.00").append('\n');
                         }
-                        byte[] bytes = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        // UTF-8 with a byte-order mark so Excel opens names and symbols correctly.
+                        byte[] bytes = ("\uFEFF" + sb).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                         return ResponseEntity.ok()
                                         .header("Content-Disposition", "attachment; filename=\"issue-notes-" + java.time.LocalDate.now() + ".csv\"")
                                         .header("Content-Type", "text/csv; charset=UTF-8")
@@ -487,7 +501,7 @@ public class IssueNoteController {
                 try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
                         org.apache.poi.ss.usermodel.Sheet sheet = wb.createSheet("Issue Notes");
                         org.apache.poi.ss.usermodel.Row header = sheet.createRow(0);
-                        String[] cols = {"Issue Note No.", "Date", "Dept ID", "Issued To", "Status", "Items", "Total Amount"};
+                        String[] cols = {"Issue Note No.", "Date", "Department", "Issued To", "Status", "Items", "Total Amount"};
                         for (int i = 0; i < cols.length; i++) {
                                 header.createCell(i).setCellValue(cols[i]);
                         }
@@ -496,7 +510,7 @@ public class IssueNoteController {
                                 org.apache.poi.ss.usermodel.Row row = sheet.createRow(rowNum++);
                                 row.createCell(0).setCellValue(r.issueNoteNumber() != null ? r.issueNoteNumber() : "");
                                 row.createCell(1).setCellValue(r.issueDate() != null ? r.issueDate().toLocalDate().toString() : "");
-                                row.createCell(2).setCellValue(r.departmentId() != null ? r.departmentId() : 0);
+                                row.createCell(2).setCellValue(departmentLabel(r.departmentId(), departmentNames));
                                 row.createCell(3).setCellValue(r.issuedTo() != null ? r.issuedTo() : "");
                                 row.createCell(4).setCellValue(r.statusDescription() != null ? r.statusDescription() : "");
                                 row.createCell(5).setCellValue(r.lineItemCount() != null ? r.lineItemCount() : 0);
@@ -514,6 +528,28 @@ public class IssueNoteController {
         private static String csv(String value) {
                 if (value == null) return "";
                 return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+
+        /** Department names for the rows of an export (one query), so the file shows names, not ids. */
+        private Map<Integer, String> departmentNamesFor(java.util.List<IssueNoteSummaryResponse> rows) {
+                java.util.Set<Integer> ids = new java.util.HashSet<>();
+                for (var r : rows) {
+                        if (r.departmentId() != null) {
+                                ids.add(r.departmentId());
+                        }
+                }
+                Map<Integer, String> names = new HashMap<>();
+                if (!ids.isEmpty()) {
+                        departmentRepository.findAllById(ids).forEach(d -> names.put(d.getId(), d.getName()));
+                }
+                return names;
+        }
+
+        /** The department's name; its id in words when the department no longer resolves; blank when none. */
+        private static String departmentLabel(Integer id, Map<Integer, String> names) {
+                if (id == null) return "";
+                String name = names.get(id);
+                return (name == null || name.isBlank()) ? "Department " + id : name;
         }
 
         /**
