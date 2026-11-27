@@ -18,6 +18,7 @@ export const INDENT_STATUS_COLORS: Record<string, string> = {
   'RM Rejected':          'danger',       // red
   'Dept. Head Approved':  'primary',      // blue
   'Dept. Head Rejected':  'maroon',       // dark red — distinct from RM Rejected
+  'Procurement Rejected': 'brown',        // warm brown — rejected by Procurement after RM + HOD approval (final=4, procurement=2)
   'In Progress':          'light',        // pale grey (dark text) — fallback, should rarely appear
 
   // Plant indent statuses (indent_approved_status direct mapping)

@@ -41,6 +41,7 @@ const DISPLAY_STATUS_FILTERS: Record<string, { approvedStatus?: number; finalSta
   'PO Released':          { approvedStatus: 3, finalStatus: 4, procurementStatus: 7 },
   'Hold':                 { approvedStatus: 3, finalStatus: 4, procurementStatus: 8 },
   'Cash Buy':             { approvedStatus: 3, finalStatus: 4, procurementStatus: 9 },
+  'Procurement Rejected': { approvedStatus: 3, finalStatus: 4, procurementStatus: 2 },
 };
 
 const IndentsListPage: React.FC = () => {
@@ -280,6 +281,7 @@ const IndentsListPage: React.FC = () => {
                 <option value="PO Released">PO Released</option>
                 <option value="Hold">Hold</option>
                 <option value="Cash Buy">Cash Buy</option>
+                <option value="Procurement Rejected">Procurement Rejected</option>
               </Form.Select>
             </Col>
             <Col md="auto">

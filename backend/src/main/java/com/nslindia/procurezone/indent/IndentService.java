@@ -100,6 +100,9 @@ public class IndentService {
 
                         // finalId == 4 (Dept Head approved) — now look at procurement status
                         if (finalId == 4) {
+                                // Package C: tbl_indent_status 2 = "Rejected". A Procurement-stage reject writes
+                                // procurementStatus=2 (the legacy rejected value) while the indent stays (3,4,x).
+                                if (procurementId != null && procurementId == 2) return "Procurement Rejected";
                                 if (procurementId == null || procurementId <= 4) return "Dept. Head Approved";
                                 if (procurementId == 5) return "Quotations Collected";
                                 if (procurementId == 6) return "Negotiation Done";
@@ -143,6 +146,13 @@ public class IndentService {
                 Integer finalId = indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null;
                 Integer procurementId = indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null;
                 String label = deriveDisplayStatus(approvedId, finalId, procurementId);
+                // Package C: older code wrote approvedStatus=4 ("Final Approved" in tbl_indent_status) on EVERY
+                // reject, so a rejected indent (status 4) read "RM Approved". Those rows are not rewritten; they
+                // are shown honestly as "Rejected" (the stage cannot be told: the approver was overwritten).
+                if (indent.getStatus() != null && indent.getStatus().getId() != null
+                                && indent.getStatus().getId() == 4 && approvedId != null && approvedId == 4) {
+                        return "Rejected";
+                }
                 if ("RM Approved".equals(label) && approvedId != null && approvedId == 3
                                 && isRmStageSelfApproved(indent)) {
                         return "Pending HOD Approval";
@@ -1135,7 +1145,9 @@ public class IndentService {
                 indent.setApprovedByDate(LocalDateTime.now());
                 indent.setRemarks(remarks);
                 indent.setStatus(entityManager.getReference(IndentStatus.class, 4)); // Rejected
-                indent.setApprovedStatus(entityManager.getReference(IndentStatus.class, 4)); // L1 Rejected
+                // tbl_indent_status: 2 = Rejected (4 = Final Approved, which made a reject read "RM Approved").
+                // Legacy RM-rejected rows are (approved=2, final=1, procurement=1): same convention.
+                indent.setApprovedStatus(entityManager.getReference(IndentStatus.class, 2)); // RM Rejected
                 indent.setLastModifiedDate(LocalDateTime.now());
                 indent.setLastModifiedBy(currentUser.getEmpNumber());
 
@@ -1307,7 +1319,11 @@ public class IndentService {
                 indent.setFinalApprovedDate(LocalDateTime.now());
                 indent.setFinalRemarks(remarks);
                 indent.setStatus(entityManager.getReference(IndentStatus.class, 4)); // Rejected
-                indent.setFinalStatus(entityManager.getReference(IndentStatus.class, 4)); // L2 Rejected
+                // tbl_indent_status: 2 = Rejected (4 = Final Approved, i.e. APPROVED, which is what this wrote).
+                // Legacy HOD-rejected rows are (approved=3, final=2, procurement=2): same convention, so the
+                // indent reads "Dept. Head Rejected" and never reaches the Procurement queue (procurement != 4).
+                indent.setFinalStatus(entityManager.getReference(IndentStatus.class, 2)); // Dept. Head Rejected
+                indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, 2));
                 indent.setLastModifiedDate(LocalDateTime.now());
                 indent.setLastModifiedBy(currentUser.getEmpNumber());
 
@@ -1700,34 +1716,42 @@ public class IndentService {
                 // Central guard (stage derived from the workflow columns): the RM may reject only at the
                 // RM stage, the HOD only at the HOD stage, Procurement only at the Procurement stage -
                 // each only for their own indents. A rejected / draft / held indent is refused.
-                approvalGuard.assertCanActAtCurrentStage(indent, currentUser.getEmpNumber(), callerRoles(),
-                                IndentApprovalGuard.Stage.RM, IndentApprovalGuard.Stage.HOD,
-                                IndentApprovalGuard.Stage.PROCUREMENT);
+                IndentApprovalGuard.Stage stage = approvalGuard.assertCanActAtCurrentStage(indent,
+                                currentUser.getEmpNumber(), callerRoles(), IndentApprovalGuard.Stage.RM,
+                                IndentApprovalGuard.Stage.HOD, IndentApprovalGuard.Stage.PROCUREMENT);
 
-                // Update rejection fields
-                indent.setApprovedBy(currentUser);
-                indent.setApprovedByDate(LocalDateTime.now());
-                indent.setRemarks(remarks);
+                // Package C: hand off by stage so every reject writes its OWN correct terminal state and records
+                // the right approver (the old code overwrote approvedBy with the HOD and wrote approvedStatus=4
+                // for every stage). RM -> l1Reject, HOD -> l2Reject, Procurement -> below.
+                if (stage == IndentApprovalGuard.Stage.RM) {
+                        return l1Reject(id, username, remarks);
+                }
+                if (stage == IndentApprovalGuard.Stage.HOD) {
+                        return l2Reject(id, username, remarks);
+                }
+
+                // Procurement stage: rejected state = status 4 + procurementStatus 2 ("Rejected"); the RM and HOD
+                // approvals above it stay as they were, and the label reads "Procurement Rejected".
+                indent.setProcurementBy(currentUser);
+                indent.setProcurementRemarks(remarks);
                 indent.setStatus(entityManager.getReference(IndentStatus.class, 4)); // Rejected
-                indent.setApprovedStatus(entityManager.getReference(IndentStatus.class, 4));
+                indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, 2));
                 indent.setLastModifiedDate(LocalDateTime.now());
                 indent.setLastModifiedBy(currentUser.getEmpNumber());
 
                 indent = indentRepository.save(indent);
 
-                // Record workflow action
-                recordWorkflowAction(indent, currentUser, "REJECTED", remarks, 1);
+                recordWorkflowAction(indent, currentUser, "PROCUREMENT_REJECTED", remarks, 3);
 
-                // Audit log
                 auditService.logEntityChange(
-                                "REJECT",
+                                "PROCUREMENT_REJECT",
                                 "Indent",
                                 indent.getId(),
                                 currentUser.getEmpNumber(),
                                 username,
-                                String.format("Rejected indent %s: %s", indent.getIndentNumber(), remarks));
+                                String.format("Procurement rejected indent %s: %s", indent.getIndentNumber(), remarks));
 
-                logger.info("Rejected indent {}", indent.getIndentNumber());
+                logger.info("Procurement rejected indent {}", indent.getIndentNumber());
 
                 return toIndentResponse(indent);
         }
