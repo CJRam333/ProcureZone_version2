@@ -3602,3 +3602,39 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
 - A push is a deploy. The owner pushes, after the checklist's BEFORE-THE-PUSH steps.
 - Still open from Round 1: `/approvals/pending` fails on `indent_status=0` rows; `PO_SENT_TO_VENDOR` and scheduled-job
   templates not seeded; user-typed remarks not HTML-escaped in mails; `smtp_analysis.md` holds a plaintext credential.
+
+## 2026-11-25 — Package A: approval security for indents (committed locally, NOT pushed, NOT deployed)
+- **Commit:** `1f4837b` on `auth/employee-only-login`, on top of Round 1 and the mail redirect (`8d1d8ba`). UAT still runs the
+  older V60 build; nothing here reaches it until the owner pushes.
+- **Decisions applied (product owner):** chain User -> RM (Supervisor) -> HOD -> Procurement; each step works ONLY when the
+  indent is at that exact stage; RM = the raiser's single active manager holding SUPERVISOR; HOD = a DEPTHEAD who is the
+  active manager of the RM-stage approver (for a Supervisor-raised indent, the Supervisor's own manager; the Supervisor
+  bypass of the RM step is kept); Procurement = role 6; nobody acts on their own indent; ADMIN / SUPERADMIN / PLANTMANAGER
+  confer no approval authority (Plant Manager role row kept, ghosted); bad reporting data fails with a clear message, never
+  worked around.
+- **What changed:** one `IndentApprovalGuard` (stage derived from approved/final/procurement status, not `indent_status`;
+  `assertCanActOn`) called by l1/l2 approve+reject, the smart `/approvals/indents/{id}/approve|reject|request-info`,
+  `/indents/{id}/approve|reject` and `procurement-update`. The smart approve now hands off to `l1Approve` / `l2Approve` by
+  stage, so list-page approvals also record RM/Dept quantities and audit rows. `final-approve` and `procurement-approve`
+  endpoints and methods removed. `hold` / `resume` / `complete` lost ADMIN and PLANTMANAGER. `submit` is creator-only.
+  Approval queues are scoped to the caller's own chain (ADMIN-only = empty; RM+ADMIN / HOD+ADMIN = RM-only / HOD-only);
+  drafts no longer appear in the RM queue (this also removes the `indent_status=0` rows that broke the list in Round 1).
+  `IndentResponse` gained `workflowStage`, `canApprove`, `canReject` (computed for the caller); the detail page uses them
+  instead of `hasAnyRole` (which is true for every ADMIN). The approvals list page now reads the plain list the backend
+  returns (it read `data.content` / `indent.id` before and showed nothing).
+- **Verification (Rule 7):** `mvn compile`, `tsc -b`, `vite build` pass. `mvn test`: 56 tests, 1 failure
+  (`AuthControllerIntegrationTest`, login 401, pre-existing); 33 new tests pass (19 guard, 14 service, incl. the
+  list-versus-guard consistency test); a mutation that disables the self-approval rule and the HOD chain match makes 8 of
+  them fail. End-to-end on a throw-away copy of the local DB with the real jar: 98 of 98 checks pass (full chain, stage
+  isolation, wrong RM/HOD/ADMIN/Plant Manager refused, Supervisor bypass, rejects, no/two/self-reporting managers fail with
+  "Reporting-data error", retired endpoints 404). Scratch DB dropped; `seeds_indent` unchanged (row counts and table
+  checksums identical). ESLint on the three changed frontend files: no new errors (IndentFormPage baseline untouched).
+- **Mail volume:** recipients unchanged. A list-page / bulk approve now sends the same mail as the detail page: one
+  `INDENT_L1_APPROVED` per RM approval, one `INDENT_L2_APPROVED` per HOD approval (the old smart route sent none).
+- **Before deploy (UAT):** run `docs/investigation/PACKAGE_A_UAT_READONLY_CHECKS.sql` (read-only, queries A1-A8: no RM, two
+  RMs, self-reporting, RM without Supervisor role, Plant-Manager-only users, supervisors with no HOD, broken RM-to-HOD chain,
+  in-flight indents the new rules cannot route). Rows there will be blocked with a clear message until the data is fixed.
+- **Known, not fixed here:** `rejectIndent` writes `approvedStatus=4` even when the HOD rejects (HOD-rejected indents display
+  as "RM Approved"); `l2Reject` writes `finalStatus=4`; `hold` / `resume` are not chain-scoped (any DEPTHEAD / PROCUREMENT);
+  Plant Manager can still raise indents and sees the department-scoped list (Package C); roles come from the JWT, so a
+  revoked role applies at the next sign-in.
