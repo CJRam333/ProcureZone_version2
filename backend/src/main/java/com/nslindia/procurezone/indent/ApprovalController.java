@@ -52,7 +52,7 @@ public class ApprovalController {
      * Alias for pending-for-me without requiring departmentId parameter
      */
     @GetMapping("/pending")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
     public ResponseEntity<List<PendingApprovalResponse>> getPendingApprovalsSimple(
             Authentication authentication) {
 
@@ -74,7 +74,7 @@ public class ApprovalController {
      * user has access to.
      */
     @GetMapping("/pending-for-me")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
     public ResponseEntity<List<PendingApprovalResponse>> getPendingApprovals(
             @RequestParam(required = false) Integer departmentId,
             Authentication authentication) {
@@ -91,19 +91,19 @@ public class ApprovalController {
     }
 
     /**
-     * Approve an indent - SMART ROUTING based on current status.
+     * Approve an indent - STAGE-AWARE smart route.
      * POST /api/v1/approvals/indents/{id}/approve?remarks=...
-     * 
-     * Automatically routes to the correct approval method:
-     * - Status 2 (Submitted)          → L1 Dept Head Approval   (→ status 3)
-     * - Status 3 (Dept Head Approved) → L2 Final Approval        (→ status 5)
-     * - Status 5 (Proc. In Progress)  → L3 Procurement Approval  (→ status 6)
+     *
+     * The stage is derived from the three workflow columns (approvedStatus / finalStatus /
+     * procurementStatus), not the old indent_status. IndentService hands off to the RM-stage or
+     * HOD-stage approval, each of which runs the central guard: only the right person, only at the
+     * right stage, never the raiser, never ADMIN-by-role.
      */
     @PostMapping("/indents/{id}/approve")
-    // Workflow ACTION (2026-07-27): the smart-route approve requires an actual workflow role
-    // (SUPERVISOR=L1, DEPTHEAD/PLANTMANAGER=L2, PROCUREMENT=procurement). ADMIN/SUPERADMIN removed —
-    // a global admin who is not a workflow approver can no longer approve.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
+    // Package A: the guard in IndentService decides who may act at the indent's current stage.
+    // This annotation is only the coarse role gate: ADMIN / SUPERADMIN / PLANTMANAGER carry no
+    // approval authority; PROCUREMENT is kept so it receives the explanatory "no approval step" reply.
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
     public ResponseEntity<?> approveIndent(
             @PathVariable Integer id,
             @RequestParam(required = false) String remarks,
@@ -114,30 +114,8 @@ public class ApprovalController {
         log.debug("User roles: {}", principal.roles());
 
         try {
-            // Get the indent's current status to decide which approval method to call
-            IndentResponse current = indentService.getIndentById(id);
-            int statusId = current.statusId() != null ? current.statusId() : 0;
-
-            IndentResponse response;
-            switch (statusId) {
-                case 2: // Submitted → Dept Head Approved
-                    log.info("Routing to L1 (Dept Head) approval for indent ID: {}", id);
-                    response = indentService.approveIndent(id, principal.email(), remarks);
-                    break;
-                case 3: // Dept Head Approved → Proc. In Progress
-                    log.info("Routing to L2 (Final) approval for indent ID: {}", id);
-                    response = indentService.finalApproveIndent(id, principal.email(), remarks);
-                    break;
-                case 5: // Proc. In Progress → Procurement Approved
-                    log.info("Routing to L3 (Procurement) approval for indent ID: {}", id);
-                    response = indentService.procurementApproveIndent(id, principal.email(), remarks);
-                    break;
-                default:
-                    throw new IllegalStateException(
-                            "Indent cannot be approved in current status: " + (current.statusName() != null ? current.statusName() : "Unknown (ID=" + statusId + ")"));
-            }
-
-            log.info("Indent ID: {} approved successfully by: {} (status {} → next)", id, principal.email(), statusId);
+            IndentResponse response = indentService.approveIndent(id, principal.email(), remarks);
+            log.info("Indent ID: {} approved successfully by: {}", id, principal.email());
             return ResponseEntity.ok(response);
         } catch (IllegalStateException e) {
             log.warn("Cannot approve indent ID: {} - {}", id, e.getMessage());
@@ -148,12 +126,12 @@ public class ApprovalController {
     }
 
     /**
-     * Reject an indent - SMART ROUTING based on current status.
+     * Reject an indent - stage-aware (the guard enforces stage + actor).
      * POST /api/v1/approvals/indents/{id}/reject?remarks=...
      */
     @PostMapping("/indents/{id}/reject")
-    // Workflow ACTION (2026-07-27): requires an actual workflow role; ADMIN/SUPERADMIN removed.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
+    // Package A: coarse role gate only; the guard in IndentService enforces stage + who may reject.
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
     public ResponseEntity<?> rejectIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -180,7 +158,8 @@ public class ApprovalController {
      * POST /api/v1/approvals/indents/{id}/request-info
      */
     @PostMapping("/indents/{id}/request-info")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
+    // Package A: an ACTION, so only workflow actors pass; the guard enforces stage + who. No ADMIN / PM.
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('SUPERVISOR')")
     public ResponseEntity<IndentResponse> requestInfo(
             @PathVariable Integer id,
             @Valid @RequestBody RequestInfoRequest request,
@@ -219,7 +198,7 @@ public class ApprovalController {
      * GET /api/v1/indents/department-indents?departmentId={deptId}&page=0&size=10
      */
     @GetMapping("/department-indents")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('ADMIN') or hasRole('SUPERADMIN') or hasRole('SUPERVISOR')")
     public ResponseEntity<Page<IndentListResponse>> getDepartmentIndents(
             @RequestParam Integer departmentId,
             @RequestParam(defaultValue = "0") int page,

@@ -98,7 +98,7 @@ public class IndentController {
     public ResponseEntity<IndentResponse> getIndentById(@PathVariable Integer id, Authentication authentication) {
         UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
         log.debug("Fetching indent ID: {} for user: {}", id, principal.email());
-        IndentResponse response = indentService.getIndentById(id);
+        IndentResponse response = indentService.getIndentById(id, principal);
         return ResponseEntity.ok(response);
     }
 
@@ -356,9 +356,9 @@ public class IndentController {
      */
 
     @PostMapping("/{id}/approve")
-    // Workflow ACTION (2026-07-27): requires the actual workflow role (DeptHead/PlantManager).
-    // ADMIN/SUPERADMIN removed — a global admin who is not a workflow approver cannot approve.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER')")
+    // Package A: stage-aware (same as /approvals/indents/{id}/approve). Coarse role gate only; the
+    // guard in IndentService decides stage + who. ADMIN / SUPERADMIN / PLANTMANAGER carry no authority.
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
     public ResponseEntity<IndentResponse> approveIndent(
             @PathVariable Integer id,
             @RequestParam(required = false) String remarks,
@@ -378,8 +378,8 @@ public class IndentController {
      */
 
     @PostMapping("/{id}/reject")
-    // Workflow ACTION (2026-07-27): requires the actual workflow role; ADMIN/SUPERADMIN removed.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER')")
+    // Package A: stage-aware; the guard in IndentService enforces stage + who may reject.
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT') or hasRole('SUPERVISOR')")
     public ResponseEntity<IndentResponse> rejectIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -403,7 +403,8 @@ public class IndentController {
      * optionally adjust quantities (rmQuantity) for each line item.
      */
     @PostMapping("/{id}/l1-approve")
-    @PreAuthorize("isAuthenticated()")
+    // Package A: RM stage = the raiser's Reporting Manager holding SUPERVISOR (guard enforces who).
+    @PreAuthorize("hasRole('SUPERVISOR')")
     public ResponseEntity<IndentResponse> l1ApproveIndent(
             @PathVariable Integer id,
             @Valid @RequestBody(required = false) L1ApprovalRequest request,
@@ -426,7 +427,8 @@ public class IndentController {
      * POST /api/v1/indents/{id}/l1-reject
      */
     @PostMapping("/{id}/l1-reject")
-    @PreAuthorize("isAuthenticated()")
+    // Package A: RM stage = the raiser's Reporting Manager holding SUPERVISOR (guard enforces who).
+    @PreAuthorize("hasRole('SUPERVISOR')")
     public ResponseEntity<IndentResponse> l1RejectIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -448,8 +450,8 @@ public class IndentController {
      * optionally further adjust quantities (deptQuantity) for each line item.
      */
     @PostMapping("/{id}/l2-approve")
-    // Workflow ACTION (2026-07-27): L2 requires the actual DeptHead/PlantManager role; ADMIN/SUPERADMIN removed.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER')")
+    // Package A: HOD stage = a real DEPTHEAD above the RM-stage approver (guard enforces who).
+    @PreAuthorize("hasRole('DEPTHEAD')")
     public ResponseEntity<IndentResponse> l2ApproveIndent(
             @PathVariable Integer id,
             @Valid @RequestBody(required = false) L2ApprovalRequest request,
@@ -472,8 +474,8 @@ public class IndentController {
      * POST /api/v1/indents/{id}/l2-reject
      */
     @PostMapping("/{id}/l2-reject")
-    // Workflow ACTION (2026-07-27): L2 requires the actual DeptHead/PlantManager role; ADMIN/SUPERADMIN removed.
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER')")
+    // Package A: HOD stage = a real DEPTHEAD above the RM-stage approver (guard enforces who).
+    @PreAuthorize("hasRole('DEPTHEAD')")
     public ResponseEntity<IndentResponse> l2RejectIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -506,10 +508,11 @@ public class IndentController {
     /**
      * Get pending L2 approvals for current user's department (from JWT).
      * GET /api/v1/indents/pending/l2
-     * SUPERADMIN/ADMIN see all departments; DEPTHEAD/PLANTMANAGER see their own.
+     * Package A: scoped to the caller's own reporting chain; ADMIN/SUPERADMIN may call it but get
+     * only their own (usually empty) scope, never a company-wide list.
      */
     @GetMapping("/pending/l2")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
     public ResponseEntity<java.util.List<PendingApprovalResponse>> getPendingL2Approvals(
             Authentication authentication) {
 
@@ -522,53 +525,12 @@ public class IndentController {
     // ==================== END L1/L2 APPROVAL ENDPOINTS ====================
 
     /**
-     * Final Approve indent (Finance/Plant Manager level)
-     * POST /api/v1/indents/{id}/final-approve
-     * Transitions from Status 3 (Dept Head Approved) → Status 4 (Finance Approved)
-     */
-    @PostMapping("/{id}/final-approve")
-    @PreAuthorize("hasRole('PLANTMANAGER') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
-    public ResponseEntity<IndentResponse> finalApproveIndent(
-            @PathVariable Integer id,
-            @RequestParam(required = false) String remarks,
-            Authentication authentication) {
-
-        UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
-        log.info("Final approve request for indent ID: {} by user: {} ({})", id, principal.displayName(),
-                principal.email());
-        IndentResponse response = indentService.finalApproveIndent(id, principal.email(), remarks);
-        log.info("Indent ID: {} final approved successfully by: {}", id, principal.email());
-        return ResponseEntity.ok(response);
-    }
-
-    /**
-     * Procurement Approve indent (Procurement level)
-     * POST /api/v1/indents/{id}/procurement-approve
-     * Transitions from Status 4 (Finance Approved) → Status 5 (Procurement
-     * Approved)
-     */
-    @PostMapping("/{id}/procurement-approve")
-    @PreAuthorize("hasRole('PROCUREMENT') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
-    public ResponseEntity<IndentResponse> procurementApproveIndent(
-            @PathVariable Integer id,
-            @RequestParam(required = false) String remarks,
-            Authentication authentication) {
-
-        UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
-        log.info("Procurement approve request for indent ID: {} by user: {} ({})", id, principal.displayName(),
-                principal.email());
-        IndentResponse response = indentService.procurementApproveIndent(id, principal.email(), remarks);
-        log.info("Indent ID: {} procurement approved by: {}", id, principal.email());
-        return ResponseEntity.ok(response);
-    }
-
-    /**
      * Update procurement sub-stage.
      * POST /api/v1/indents/{id}/procurement-update
      * Sets indent_procurement_status to one of: 5=Quotations, 6=Negotiation, 7=PO Released, 8=Hold, 9=Cash Buy.
      */
     @PostMapping("/{id}/procurement-update")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasRole('PROCUREMENT')")
     public ResponseEntity<IndentResponse> updateProcurementStatus(
             @PathVariable Integer id,
             @Valid @RequestBody com.nslindia.procurezone.indent.dto.ProcurementUpdateRequest request,
@@ -589,7 +551,7 @@ public class IndentController {
      * Transitions any approved status → Status 7 (On Hold)
      */
     @PostMapping("/{id}/hold")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('PROCUREMENT') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT')")
     public ResponseEntity<IndentResponse> holdIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -608,7 +570,7 @@ public class IndentController {
      * Transitions from Status 5 (Procurement Approved) → Status 8 (Completed)
      */
     @PostMapping("/{id}/complete")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE')")
     public ResponseEntity<IndentResponse> completeIndent(
             @PathVariable Integer id,
             @RequestParam(required = false) String remarks,
@@ -627,7 +589,7 @@ public class IndentController {
      * Transitions from Status 7 (On Hold) → Previous status or Status 3
      */
     @PostMapping("/{id}/resume")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PLANTMANAGER') or hasRole('PROCUREMENT') or hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT')")
     public ResponseEntity<IndentResponse> resumeIndent(
             @PathVariable Integer id,
             @RequestParam(required = false) String remarks,

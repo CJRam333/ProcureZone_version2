@@ -48,5 +48,23 @@ public record IndentResponse(
         LocalDateTime lastModifiedDate,
         Integer lastModifiedBy,
         String displayStatus,
-        List<IndentDetailResponse> details) {
+        List<IndentDetailResponse> details,
+        /** Derived approval stage: DRAFT, RM, HOD, PROCUREMENT, TERMINAL or UNKNOWN (server-side truth). */
+        String workflowStage,
+        /** True only when THE CALLER may approve this indent right now (always false on action responses). */
+        boolean canApprove,
+        /** True only when THE CALLER may reject this indent right now (always false on action responses). */
+        boolean canReject) {
+
+    /** Copy carrying the caller-specific action flags (computed by the central approval guard). */
+    public IndentResponse withActions(boolean canApprove, boolean canReject) {
+        return new IndentResponse(id, indentNumber, indentYear, indentDate, companyId, companyName,
+                departmentId, departmentName, sectionId, sectionName, plantId, plantName,
+                employeeId, employeeName, comments, deliveryDate, poNumber, createdById, createdByName,
+                approvedById, approvedByName, approvedByDate, finalApprovedById, finalApprovedByName,
+                finalApprovedDate, procurementById, procurementByName, remarks, finalRemarks,
+                statusId, statusName, approvedStatusId, approvedStatusName, finalStatusId, finalStatusName,
+                procurementStatusId, procurementStatusName, lastModifiedDate, lastModifiedBy,
+                displayStatus, details, workflowStage, canApprove, canReject);
+    }
 }

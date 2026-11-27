@@ -82,7 +82,7 @@ const IndentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { hasAnyRole } = useAuth();
+  const { hasAnyRole, user } = useAuth();
 
   const [showApproveModal, setShowApproveModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -146,11 +146,9 @@ const IndentDetailPage: React.FC = () => {
       // Stage is derived here (not from later-declared consts) so this closure has no TDZ deps.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const list: any[] = indent?.details ?? [];
-      const aStatus = (indent?.approvedStatusId as number | null | undefined) ?? 1;
-      const fStatus = (indent?.finalStatusId as number | null | undefined) ?? 1;
-      const sId = indent?.statusId ?? indent?.status;
-      const l1 = sId >= STATUS_SUBMITTED && aStatus === 1;
-      const l2 = aStatus === 3 && fStatus === 1;
+      // The stage is the SERVER's derivation (same guard that will check this call).
+      const l1 = indent?.workflowStage === 'RM';
+      const l2 = indent?.workflowStage === 'HOD';
       // Send every editable line; the backend audits only the values that actually changed.
       if (l1) {
         const adjustments = list.map((item) => ({
@@ -268,16 +266,16 @@ const IndentDetailPage: React.FC = () => {
 
   // Permissions — multi-stage approval
   const canEdit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PLANTMANAGER', 'SUPERVISOR']);
-  const canSubmit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PLANTMANAGER', 'SUPERVISOR']);
+  // Submit is creator-only (server enforces it too): the Supervisor / Dept-Head routing bypasses
+  // attach to whoever submits, so nobody may submit someone else's draft.
+  const canSubmit = isTrueDraft && user?.employeeNumber != null && indent.createdById === user.employeeNumber;
 
-  // Approve/Reject buttons exist ONLY for the two approval stages:
-  // L1 (RM Review):      SUPERVISOR acts when approvedStatus=1
-  // L2 (Dept Head):      DEPTHEAD/PLANTMANAGER act when approvedStatus=3 and finalStatus=1
-  // Once the indent reaches procurement (finalStatus=4, procurementStatus>=4) there is no
-  // approve/reject — PROCUREMENT works exclusively through the status-update card below.
-  const canApprove =
-    (awaitingL1 && hasAnyRole(['SUPERVISOR'])) ||
-    (awaitingL2 && hasAnyRole(['DEPTHEAD', 'PLANTMANAGER']));
+  // Approve/Reject buttons exist ONLY for the two approval stages, and ONLY for the one person whose
+  // turn it is: the raiser's own RM at the RM stage, the HOD above the RM at the HOD stage. The server
+  // computes this with the same guard that enforces the action (never ADMIN-by-role, never the raiser,
+  // never an RM/HOD outside the reporting chain). Once the indent reaches procurement there is no
+  // approve/reject here - PROCUREMENT works exclusively through the status-update card below.
+  const canApprove = indent.canApprove === true;
 
   // Dynamic approve button label — describes the workflow stage
   const approveLabel = awaitingL1 ? 'Approve (RM Review)'
@@ -293,7 +291,10 @@ const IndentDetailPage: React.FC = () => {
   // PO Released (7) and Cash Buy (9) are terminal — the procurement workflow is complete.
   // Hold (8) is NOT terminal: procurement can move a held indent to PO Released / Cash Buy later.
   const isTerminalStatus = procurementStatusIdVal === 7 || procurementStatusIdVal === 9;
-  const canUpdateProcurement = isProcurementStage && !isTerminalStatus && hasAnyRole(['SUPERADMIN', 'ADMIN', 'PROCUREMENT']);
+  // Only a real PROCUREMENT user (ADMIN confers nothing) and only at the server-derived Procurement stage
+  // (so a rejected / cancelled indent never offers the update card).
+  const canUpdateProcurement = isProcurementStage && !isTerminalStatus
+    && indent.workflowStage === 'PROCUREMENT' && (user?.roles.includes('PROCUREMENT') ?? false);
   const showTerminalSummary = isProcurementStage && isTerminalStatus;
 
   return (

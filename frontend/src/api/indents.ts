@@ -44,6 +44,13 @@ export interface Indent {
     lastModifiedBy?: number;
     displayStatus?: string;
     details?: IndentItem[];
+    // Server-derived approval state (Package A). workflowStage is the truth: DRAFT, RM, HOD,
+    // PROCUREMENT, TERMINAL or UNKNOWN. canApprove / canReject are computed for the SIGNED-IN user by
+    // the same guard that enforces the action, so buttons show exactly when the server will accept it.
+    // On action responses (approve/reject/...) both flags are false; only GET /indents/{id} fills them.
+    workflowStage?: 'DRAFT' | 'RM' | 'HOD' | 'PROCUREMENT' | 'TERMINAL' | 'UNKNOWN';
+    canApprove?: boolean;
+    canReject?: boolean;
     // List endpoint fields
     detailsCount?: number;
     items?: IndentItemSummary[]; // compact per-line summary for the list-page Items hover-preview
@@ -338,15 +345,60 @@ export const indentsApi = {
         await apiClient.delete(`/indents/${id}`);
     },
 
-    // Get indents pending approval for current user (uses /approvals/ path)
+    // Indents pending approval for the current user (uses /approvals/ path).
+    // The backend returns a PLAIN LIST of PendingApprovalResponse ({ indentId, ... }), already scoped to
+    // the user's own RM / HOD queue - not a Spring page of Indent. This adapter reshapes it into the
+    // PageResponse<Indent> the approval page consumes, with search + paging applied client-side
+    // (the queue is small and the endpoint takes no paging params).
     getPendingApproval: async (
         params: IndentSearchParams = {}
     ): Promise<PageResponse<Indent>> => {
-        const response = await apiClient.get<PageResponse<Indent>>(
-            "/approvals/pending",
-            { params }
-        );
-        return response.data;
+        interface PendingApprovalRow {
+            indentId: number;
+            indentNumber: string;
+            indentDate?: string;
+            companyName?: string;
+            departmentName?: string;
+            employeeName?: string;
+            deliveryDate?: string;
+            currentStatus?: string;
+            itemCount?: number;
+            submittedDate?: string;
+        }
+        const response = await apiClient.get<PendingApprovalRow[]>("/approvals/pending");
+        const term = (params.search ?? '').trim().toLowerCase();
+        const all: Indent[] = (response.data ?? [])
+            .map((r) => ({
+                id: r.indentId,
+                indentNumber: r.indentNumber,
+                indentDate: r.indentDate ?? '',
+                companyName: r.companyName,
+                departmentName: r.departmentName,
+                employeeName: r.employeeName,
+                requestedByName: r.employeeName,
+                deliveryDate: r.deliveryDate,
+                displayStatus: r.currentStatus,
+                detailsCount: r.itemCount,
+                createdAt: r.indentDate,
+                lastModifiedDate: r.submittedDate,
+            }))
+            .filter((i) => !term
+                || i.indentNumber.toLowerCase().includes(term)
+                || (i.employeeName ?? '').toLowerCase().includes(term)
+                || (i.departmentName ?? '').toLowerCase().includes(term));
+        const size = params.size && params.size > 0 ? params.size : 10;
+        const number = params.page && params.page > 0 ? params.page : 0;
+        const totalPages = Math.max(1, Math.ceil(all.length / size));
+        return {
+            content: all.slice(number * size, number * size + size),
+            totalElements: all.length,
+            totalPages,
+            size,
+            number,
+            first: number === 0,
+            last: number >= totalPages - 1,
+            empty: all.length === 0,
+        };
     },
 
     // --- Additional backend endpoints ---

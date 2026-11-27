@@ -180,33 +180,25 @@ public interface IndentRepository extends JpaRepository<Indent, Integer> {
         // -----------------------------------------------------------------------
 
         /**
-         * RM Queue: approvedStatus=1 (Pending), active, for specific employees.
-         * Replaces findByStatusIdAndEmployeeEmployeeNumberIn for L1 queue.
+         * RM Queue: SUBMITTED (status=2) and approvedStatus=1 (pending RM), for specific employees.
+         * The status=2 filter keeps unsubmitted drafts (status=1, approvedStatus=1) out of the queue.
          */
         @EntityGraph(attributePaths = { "company", "department", "plant", "employee", "status", "approvedBy",
                         "approvedStatus", "finalStatus", "procurementStatus" })
-        @Query("SELECT i FROM Indent i WHERE i.approvedStatus.id = 1 AND i.employee.employeeNumber IN :employeeNumbers")
+        @Query("SELECT i FROM Indent i WHERE i.status.id = 2 AND i.approvedStatus.id = 1 AND i.employee.employeeNumber IN :employeeNumbers")
         List<Indent> findRmQueueForEmployees(@Param("employeeNumbers") List<Integer> employeeNumbers);
 
         /**
-         * Dept Head Queue: approvedStatus=3 (RM Approved), finalStatus=1 (Pending), dept-scoped.
-         * Note: status column is not filtered — it changes to 2 after submission.
+         * HOD Queue: approvedStatus=3 (RM stage done or bypassed), finalStatus=1 (pending HOD), submitted
+         * (status 2, or 3 left by the old smart route), whose RM-stage approver is one of the given
+         * employees (the caller's direct reports). Scope is by the REPORTING CHAIN only: there is no
+         * company-wide / department-wide variant any more.
          */
-        @Query("SELECT i FROM Indent i WHERE i.approvedStatus.id = 3 AND i.finalStatus.id = 1 AND i.department.id = :deptId")
-        List<Indent> findDeptHeadQueueByDepartment(@Param("deptId") Integer deptId);
-
-        /**
-         * Dept Head Queue — no department filter (for SUPERADMIN/ADMIN approvers).
-         */
-        @Query("SELECT i FROM Indent i WHERE i.approvedStatus.id = 3 AND i.finalStatus.id = 1")
-        List<Indent> findDeptHeadQueue();
-
-        /**
-         * Dept Head Queue — hierarchy-scoped by creator employee numbers.
-         * Used for DEPTHEAD/PLANTMANAGER who see indents created by their subordinates.
-         */
-        @Query("SELECT i FROM Indent i WHERE i.approvedStatus.id = 3 AND i.finalStatus.id = 1 AND i.employee.employeeNumber IN :empNumbers")
-        List<Indent> findDeptHeadQueueForCreators(@Param("empNumbers") List<Integer> empNumbers);
+        @EntityGraph(attributePaths = { "company", "department", "plant", "employee", "status", "approvedBy",
+                        "approvedStatus", "finalStatus", "procurementStatus" })
+        @Query("SELECT i FROM Indent i WHERE i.approvedStatus.id = 3 AND i.finalStatus.id = 1 "
+                        + "AND i.status.id IN (2, 3) AND i.approvedBy.employeeNumber IN :approverNumbers")
+        List<Indent> findHodQueueForApprovers(@Param("approverNumbers") List<Integer> approverNumbers);
 
         /**
          * Procurement Queue: approvedStatus=3, finalStatus=4 (Dept. Head Approved),

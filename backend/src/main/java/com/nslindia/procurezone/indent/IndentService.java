@@ -20,9 +20,6 @@ import com.nslindia.procurezone.common.exception.ResourceNotFoundException;
 import com.nslindia.procurezone.identity.Employee;
 import com.nslindia.procurezone.repository.EmployeeReportingRepository;
 import com.nslindia.procurezone.identity.EmployeeRepository;
-import com.nslindia.procurezone.identity.EmployeeRole;
-import com.nslindia.procurezone.identity.EmployeeRoleRepository;
-import com.nslindia.procurezone.identity.ReportingHierarchyService;
 import com.nslindia.procurezone.indent.dto.ApprovalWorkflowResponse;
 import com.nslindia.procurezone.indent.dto.CreateIndentRequest;
 import com.nslindia.procurezone.indent.dto.IndentDetailRequest;
@@ -171,8 +168,6 @@ public class IndentService {
         private final ApprovalWorkflowRepository approvalWorkflowRepository;
         private final PlantSecurityService plantSecurityService;
         private final EmailService emailService;
-        private final ReportingHierarchyService reportingHierarchyService;
-        private final EmployeeRoleRepository employeeRoleRepository;
         private final SectionRepository sectionRepository;
         private final EmployeeReportingRepository employeeReportingRepository;
         // Workflow email routing (reuse of the queue resolution logic) + indent PDF for attachments.
@@ -183,6 +178,8 @@ public class IndentService {
         // (tbl_map_company_plant_material via CompanyPlantMaterialMap), NOT tbl_pz_map_company_plant_material.
         private final com.nslindia.procurezone.mapping.CompanyPlantMaterialMapRepository companyPlantMaterialMapRepository;
         private final IndentDetailQtyAuditRepository qtyAuditRepository;
+        // THE central approval check: stage derivation + who may act (see IndentApprovalGuard).
+        private final IndentApprovalGuard approvalGuard;
 
         @PersistenceContext
         private EntityManager entityManager;
@@ -194,15 +191,14 @@ public class IndentService {
                         ApprovalWorkflowRepository approvalWorkflowRepository,
                         PlantSecurityService plantSecurityService,
                         EmailService emailService,
-                        ReportingHierarchyService reportingHierarchyService,
-                        EmployeeRoleRepository employeeRoleRepository,
                         SectionRepository sectionRepository,
                         EmployeeReportingRepository employeeReportingRepository,
                         WorkflowRecipientResolver workflowRecipientResolver,
                         PdfReportService pdfReportService,
                         com.nslindia.procurezone.repository.CompanyEmployeeRepository companyEmployeeRepository,
                         com.nslindia.procurezone.mapping.CompanyPlantMaterialMapRepository companyPlantMaterialMapRepository,
-                        IndentDetailQtyAuditRepository qtyAuditRepository) {
+                        IndentDetailQtyAuditRepository qtyAuditRepository,
+                        IndentApprovalGuard approvalGuard) {
                 this.indentRepository = indentRepository;
                 this.indentDetailRepository = indentDetailRepository;
                 this.employeeRepository = employeeRepository;
@@ -210,8 +206,6 @@ public class IndentService {
                 this.approvalWorkflowRepository = approvalWorkflowRepository;
                 this.plantSecurityService = plantSecurityService;
                 this.emailService = emailService;
-                this.reportingHierarchyService = reportingHierarchyService;
-                this.employeeRoleRepository = employeeRoleRepository;
                 this.sectionRepository = sectionRepository;
                 this.employeeReportingRepository = employeeReportingRepository;
                 this.workflowRecipientResolver = workflowRecipientResolver;
@@ -219,6 +213,27 @@ public class IndentService {
                 this.companyEmployeeRepository = companyEmployeeRepository;
                 this.companyPlantMaterialMapRepository = companyPlantMaterialMapRepository;
                 this.qtyAuditRepository = qtyAuditRepository;
+                this.approvalGuard = approvalGuard;
+        }
+
+        /**
+         * Normalized roles of the signed-in caller, from the security context (same source as every
+         * other role check in this service). Empty when there is no principal, which makes the guard
+         * deny: fail closed.
+         */
+        private static java.util.Set<String> callerRoles() {
+                var auth = org.springframework.security.core.context.SecurityContextHolder
+                                .getContext().getAuthentication();
+                if (auth != null && auth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal p
+                                && p.roles() != null) {
+                        return p.roles();
+                }
+                return java.util.Set.of();
+        }
+
+        /** Runs the central guard for {@code currentUser} at {@code stage}. */
+        private void assertActor(Indent indent, Employee currentUser, IndentApprovalGuard.Stage stage) {
+                approvalGuard.assertCanActOn(indent, currentUser.getEmpNumber(), callerRoles(), stage);
         }
 
         /**
@@ -365,6 +380,28 @@ public class IndentService {
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
                 return toIndentResponse(indent);
+        }
+
+        /**
+         * Indent detail for a specific caller: the same response plus {@code canApprove} /
+         * {@code canReject}, computed by the central {@link IndentApprovalGuard} so the UI shows action
+         * buttons exactly when the server would accept the action (instead of guessing from roles).
+         * Procurement can reject at its stage but has no approve step, so canApprove stays false there.
+         */
+        @Transactional(readOnly = true)
+        public IndentResponse getIndentById(Integer id, com.nslindia.procurezone.security.UserPrincipal caller) {
+                Indent indent = indentRepository.findById(id)
+                                .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
+                IndentResponse response = toIndentResponse(indent);
+                if (caller == null || caller.employeeNumber() == null) {
+                        return response;
+                }
+                boolean canApprove = approvalGuard.canActAtCurrentStage(indent, caller.employeeNumber(),
+                                caller.roles(), IndentApprovalGuard.Stage.RM, IndentApprovalGuard.Stage.HOD);
+                boolean canReject = approvalGuard.canActAtCurrentStage(indent, caller.employeeNumber(),
+                                caller.roles(), IndentApprovalGuard.Stage.RM, IndentApprovalGuard.Stage.HOD,
+                                IndentApprovalGuard.Stage.PROCUREMENT);
+                return response.withActions(canApprove, canReject);
         }
 
         /**
@@ -787,6 +824,20 @@ public class IndentService {
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
+                // Creator-only submit (Package A). The Supervisor / Dept-Head bypasses below attach to
+                // the SUBMITTER, so the submitter must be the person the indent is raised by - otherwise
+                // a Supervisor could submit someone else's draft and have the RM stage self-approved.
+                Integer submitterNo = currentUser.getEmpNumber();
+                boolean isCreator = indent.getCreatedBy() != null
+                                && submitterNo.equals(indent.getCreatedBy().getEmployeeNumber());
+                boolean isRaisedFor = indent.getEmployee() == null
+                                || submitterNo.equals(indent.getEmployee().getEmployeeNumber());
+                if (!isCreator || !isRaisedFor) {
+                        throw new org.springframework.web.server.ResponseStatusException(
+                                        org.springframework.http.HttpStatus.FORBIDDEN,
+                                        "Only the employee who raised this indent can submit it.");
+                }
+
                 // Change status to 2 (Submitted)
                 indent.setStatus(entityManager.getReference(IndentStatus.class, 2));
                 indent.setLastModifiedDate(LocalDateTime.now());
@@ -908,7 +959,14 @@ public class IndentService {
         }
 
         /**
-         * Approve indent (Department Head level)
+         * Stage-aware approve, used by the smart route (/approvals/indents/{id}/approve) and the legacy
+         * /indents/{id}/approve. The stage is derived from approvedStatus / finalStatus /
+         * procurementStatus (NOT the old indent_status column) and the call is handed to the matching
+         * stage method, each of which runs the central {@link IndentApprovalGuard} itself:
+         *   RM stage          -> {@link #l1Approve}
+         *   HOD stage         -> {@link #l2Approve}
+         *   Procurement stage -> nothing to approve here; Procurement uses Procurement Update
+         * Any other stage fails loudly with a clear message.
          */
         public IndentResponse approveIndent(Integer id, String username, String remarks) {
                 logger.info("Approving indent ID: {} by user: {}", id, username);
@@ -916,61 +974,30 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Only submitted indents can be approved
-                if (indent.getStatus().getId() != 2) {
-                        throw new IllegalStateException(
-                                        "Only submitted indents can be approved. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
-                Employee currentUser = employeeRepository.findByEmail(username)
-                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
-
-                // Hierarchy check: Supervisors (RMs) must be in the creator's reporting chain.
-                // Dept Heads and above have department-level authority and skip the check.
-                boolean hasDeptLevelAuth = hasRoleByCode(currentUser.getEmpNumber(), "Department Head")
-                                || hasRoleByCode(currentUser.getEmpNumber(), "Plant Manager")
-                                || hasRoleByCode(currentUser.getEmpNumber(), "Admin")
-                                || hasRoleByCode(currentUser.getEmpNumber(), "Super Admin");
-                if (!hasDeptLevelAuth) {
-                        Employee indentCreator = indent.getEmployee();
-                        if (indentCreator != null && indentCreator.getEmpNumber() != null) {
-                                boolean canApprove = reportingHierarchyService.canApproveFor(
-                                                indentCreator.getEmpNumber(), currentUser.getEmpNumber());
-                                if (!canApprove) {
-                                        throw new IllegalStateException(
-                                                        "You are not authorized to approve this indent. " +
-                                                        "You must be in the reporting chain of the indent creator.");
-                                }
+                IndentApprovalGuard.Stage stage = IndentApprovalGuard.stageOf(indent);
+                switch (stage) {
+                        case RM:
+                                return l1Approve(id, new L1ApprovalRequest(remarks, null), username);
+                        case HOD:
+                                return l2Approve(id, new L2ApprovalRequest(remarks, null), username);
+                        case PROCUREMENT: {
+                                Employee currentUser = employeeRepository.findByEmail(username)
+                                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+                                // Non-Procurement callers get the 403; Procurement gets the explanation.
+                                assertActor(indent, currentUser, IndentApprovalGuard.Stage.PROCUREMENT);
+                                throw new IllegalStateException("Indent " + indent.getIndentNumber()
+                                                + " is already approved and is with Procurement. Use Procurement Update"
+                                                + " to progress it; there is no further approval step.");
+                        }
+                        default: {
+                                Employee currentUser = employeeRepository.findByEmail(username)
+                                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+                                // Throws the stage-mismatch message (draft / rejected / on hold ...).
+                                assertActor(indent, currentUser, IndentApprovalGuard.Stage.RM);
+                                throw new IllegalStateException("Indent " + indent.getIndentNumber()
+                                                + " is not at an approval stage.");
                         }
                 }
-
-                // Update approval fields
-                indent.setApprovedBy(currentUser);
-                indent.setApprovedByDate(LocalDateTime.now());
-                indent.setRemarks(remarks);
-                indent.setStatus(entityManager.getReference(IndentStatus.class, 3)); // Department Head Approved
-                indent.setApprovedStatus(entityManager.getReference(IndentStatus.class, 3));
-                indent.setLastModifiedDate(LocalDateTime.now());
-                indent.setLastModifiedBy(currentUser.getEmpNumber());
-
-                indent = indentRepository.save(indent);
-
-                // Record workflow action
-                recordWorkflowAction(indent, currentUser, "APPROVED", remarks, 1);
-
-                // Audit log
-                auditService.logEntityChange(
-                                "APPROVE",
-                                "Indent",
-                                indent.getId(),
-                                currentUser.getEmpNumber(),
-                                username,
-                                String.format("Approved indent %s (Department Head)", indent.getIndentNumber()));
-
-                logger.info("Approved indent {} by Department Head", indent.getIndentNumber());
-
-                return toIndentResponse(indent);
         }
 
         /**
@@ -996,30 +1023,12 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Only submitted indents can be L1 approved (status = 2)
-                if (indent.getStatus().getId() != 2) {
-                        throw new IllegalStateException(
-                                        "Only submitted indents can be L1 approved. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
-                // Verify approver has authority (is RM of indent creator)
-                Employee indentCreator = indent.getEmployee();
-                if (indentCreator != null && indentCreator.getEmpNumber() != null) {
-                        boolean canApprove = reportingHierarchyService.canApproveFor(
-                                        indentCreator.getEmpNumber(),
-                                        currentUser.getEmpNumber());
-                        if (!canApprove) {
-                                logger.warn("User {} attempted L1 approval without authority for indent {}",
-                                                username, indent.getIndentNumber());
-                                throw new IllegalStateException(
-                                                "You are not authorized to L1 approve this indent. " +
-                                                                "You must be in the reporting chain of the indent creator.");
-                        }
-                }
+                // Central guard: the indent must be AT the RM stage and the caller must be the raiser's
+                // own Reporting Manager (holding SUPERVISOR). Never the raiser, never ADMIN-by-role.
+                assertActor(indent, currentUser, IndentApprovalGuard.Stage.RM);
 
                 // Apply quantity adjustments if provided. Audit rows are collected here and saved
                 // after the indent persists — one row per line that ACTUALLY changed.
@@ -1115,15 +1124,11 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Only submitted indents can be L1 rejected (status = 2)
-                if (indent.getStatus().getId() != 2) {
-                        throw new IllegalStateException(
-                                        "Only submitted indents can be L1 rejected. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                // Central guard: RM stage only, by the raiser's own Reporting Manager only.
+                assertActor(indent, currentUser, IndentApprovalGuard.Stage.RM);
 
                 // Update L1 rejection fields
                 indent.setApprovedBy(currentUser);
@@ -1176,21 +1181,13 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Can be L2 approved if status = 2 and has L1 approval (approvedStatus set)
-                if (indent.getStatus().getId() != 2) {
-                        throw new IllegalStateException(
-                                        "Only submitted indents can be L2 approved. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
-                // Check if L1 approval exists
-                if (indent.getApprovedBy() == null) {
-                        throw new IllegalStateException(
-                                        "Indent must be L1 approved before L2 approval. Please wait for RM approval.");
-                }
-
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                // Central guard: HOD stage only (RM stage done or bypassed, A=3 / F=1), by a real
+                // DEPTHEAD who is the manager of the RM-stage approver. Replaces the old S==2 and
+                // approvedBy!=null checks (which broke after a smart-route approve left S=3).
+                assertActor(indent, currentUser, IndentApprovalGuard.Stage.HOD);
 
                 // Apply quantity adjustments if provided. Audit rows collected here, saved after
                 // the indent persists — one row per line that ACTUALLY changed.
@@ -1299,15 +1296,11 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Can be L2 rejected if status = 2 and has L1 approval
-                if (indent.getStatus().getId() != 2) {
-                        throw new IllegalStateException(
-                                        "Only submitted indents can be L2 rejected. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                // Central guard: HOD stage only, by the HOD above the RM-stage approver only.
+                assertActor(indent, currentUser, IndentApprovalGuard.Stage.HOD);
 
                 // Update L2 rejection fields
                 indent.setFinalApprovedBy(currentUser);
@@ -1339,7 +1332,51 @@ public class IndentService {
         }
 
         /**
-         * Get pending L1 approvals for a supervisor (their direct reports' indents).
+         * RM queue: indents waiting at the RM stage whose raiser reports DIRECTLY to the caller.
+         * Requires the SUPERVISOR role. Scope comes from the active reporting rows only. The final stage
+         * filter makes the list a subset of what {@link IndentApprovalGuard} treats as the RM stage.
+         * A raiser with bad reporting data (two managers) still appears for each manager, and the
+         * guard then fails loudly with a clear "Reporting-data error" when the row is actioned.
+         */
+        private List<Indent> rmQueue(Employee actor) {
+                Integer actorNo = actor.getEmpNumber();
+                if (actorNo == null || !callerRoles().contains(IndentApprovalGuard.ROLE_SUPERVISOR)) {
+                        return List.of();
+                }
+                List<Integer> directReports = employeeReportingRepository.findSubordinateNumbers(actorNo).stream()
+                                .filter(n -> n != null && !n.equals(actorNo)).distinct().collect(Collectors.toList());
+                if (directReports.isEmpty()) {
+                        return List.of();
+                }
+                return indentRepository.findRmQueueForEmployees(directReports).stream()
+                                .filter(i -> IndentApprovalGuard.stageOf(i) == IndentApprovalGuard.Stage.RM)
+                                .filter(i -> !IndentApprovalGuard.isRaiser(i, actorNo))
+                                .collect(Collectors.toList());
+        }
+
+        /**
+         * HOD queue: indents waiting at the HOD stage whose RM-stage approver reports DIRECTLY to the
+         * caller (raiser -> RM -> this HOD; for the Supervisor bypass the RM-stage approver is the
+         * raiser, so it is the Supervisor's own manager). Requires the DEPTHEAD role. ADMIN adds nothing.
+         */
+        private List<Indent> hodQueue(Employee actor) {
+                Integer actorNo = actor.getEmpNumber();
+                if (actorNo == null || !callerRoles().contains(IndentApprovalGuard.ROLE_DEPTHEAD)) {
+                        return List.of();
+                }
+                List<Integer> rmStageApprovers = employeeReportingRepository.findSubordinateNumbers(actorNo).stream()
+                                .filter(n -> n != null && !n.equals(actorNo)).distinct().collect(Collectors.toList());
+                if (rmStageApprovers.isEmpty()) {
+                        return List.of();
+                }
+                return indentRepository.findHodQueueForApprovers(rmStageApprovers).stream()
+                                .filter(i -> IndentApprovalGuard.stageOf(i) == IndentApprovalGuard.Stage.HOD)
+                                .filter(i -> !IndentApprovalGuard.isRaiser(i, actorNo))
+                                .collect(Collectors.toList());
+        }
+
+        /**
+         * Get pending L1 (RM-stage) approvals for the caller: their direct reports' indents.
          */
         @Transactional(readOnly = true)
         public List<PendingApprovalResponse> getPendingL1Approvals(String username) {
@@ -1348,59 +1385,23 @@ public class IndentService {
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
-                // Get all subordinates
-                List<Integer> subordinateIds = reportingHierarchyService
-                                .getApprovableEmployees(currentUser.getEmpNumber(), false);
-
-                if (subordinateIds.isEmpty()) {
-                        logger.debug("No subordinates found for user: {}", username);
-                        return List.of();
-                }
-
-                // Three-column filter: approvedStatus=1 (Pending RM approval), active
-                List<Indent> pendingIndents = indentRepository.findRmQueueForEmployees(subordinateIds);
-
-                return pendingIndents.stream()
+                return rmQueue(currentUser).stream()
                                 .map(this::toPendingApprovalResponse)
                                 .collect(Collectors.toList());
         }
 
         /**
-         * Get pending L2 approvals for a department head.
-         * Reads deptId from the current user's JWT — SUPERADMIN/ADMIN see all departments.
+         * Get pending L2 (HOD-stage) approvals for the caller. Scope is the caller's own reporting chain
+         * only: SUPERADMIN / ADMIN no longer see a company-wide list.
          */
         @Transactional(readOnly = true)
         public List<PendingApprovalResponse> getPendingL2Approvals(String username) {
-                var auth = org.springframework.security.core.context.SecurityContextHolder
-                                .getContext().getAuthentication();
-                List<Indent> pendingIndents;
-                if (auth != null && auth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal cu) {
-                        boolean isAdminOrSuper = cu.roles().stream()
-                                        .anyMatch(r -> "SUPERADMIN".equals(r) || "ADMIN".equals(r));
-                        if (isAdminOrSuper) {
-                                logger.info("Fetching L2 approvals for ADMIN user: {} — all departments", username);
-                                pendingIndents = indentRepository.findDeptHeadQueue();
-                        } else {
-                                // Hierarchy-based: own + 2-level subordinates
-                                java.util.List<Integer> hierEmpNumbers = new java.util.ArrayList<>();
-                                if (cu.employeeNumber() != null) {
-                                        hierEmpNumbers.add(cu.employeeNumber());
-                                        java.util.List<Integer> l1Reports = employeeReportingRepository.findSubordinateNumbers(cu.employeeNumber());
-                                        hierEmpNumbers.addAll(l1Reports);
-                                        for (Integer l1EmpNo : l1Reports) {
-                                                hierEmpNumbers.addAll(employeeReportingRepository.findSubordinateNumbers(l1EmpNo));
-                                        }
-                                }
-                                logger.info("Fetching L2 approvals for user: {} hierarchy ({} employees)", username, hierEmpNumbers.size());
-                                if (hierEmpNumbers.isEmpty()) {
-                                        return java.util.Collections.emptyList();
-                                }
-                                pendingIndents = indentRepository.findDeptHeadQueueForCreators(hierEmpNumbers);
-                        }
-                } else {
-                        return java.util.Collections.emptyList();
-                }
-                return pendingIndents.stream()
+                logger.info("Fetching pending L2 approvals for user: {}", username);
+
+                Employee currentUser = employeeRepository.findByEmail(username)
+                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                return hodQueue(currentUser).stream()
                                 .map(this::toPendingApprovalResponse)
                                 .collect(Collectors.toList());
         }
@@ -1689,17 +1690,15 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Only submitted or in-approval indents can be rejected (status = 2, 3, or 5)
-                // Status 4 = Rejected — already a terminal state, cannot reject again
-                int currentStatus = indent.getStatus().getId();
-                if (currentStatus != 2 && currentStatus != 3 && currentStatus != 5) {
-                        throw new IllegalStateException(
-                                        "Cannot reject indent in current status: " + indent.getStatus().getName() +
-                                                        ". Only submitted or pending approval indents can be rejected.");
-                }
-
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                // Central guard (stage derived from the workflow columns): the RM may reject only at the
+                // RM stage, the HOD only at the HOD stage, Procurement only at the Procurement stage -
+                // each only for their own indents. A rejected / draft / held indent is refused.
+                approvalGuard.assertCanActAtCurrentStage(indent, currentUser.getEmpNumber(), callerRoles(),
+                                IndentApprovalGuard.Stage.RM, IndentApprovalGuard.Stage.HOD,
+                                IndentApprovalGuard.Stage.PROCUREMENT);
 
                 // Update rejection fields
                 indent.setApprovedBy(currentUser);
@@ -1725,110 +1724,6 @@ public class IndentService {
                                 String.format("Rejected indent %s: %s", indent.getIndentNumber(), remarks));
 
                 logger.info("Rejected indent {}", indent.getIndentNumber());
-
-                return toIndentResponse(indent);
-        }
-
-        /**
-         * Final Approve indent (Finance/Plant Manager level)
-         * Legacy status flow: 3 (APPROVED) → 5 (PROCUREMENT_IN_PROGRESS)
-         * 
-         * In the legacy database:
-         * 1=CREATED, 2=SUBMITTED, 3=APPROVED, 4=REJECTED,
-         * 5=PROCUREMENT_IN_PROGRESS, 6=PO_CREATED, 7=CLOSED
-         */
-        public IndentResponse finalApproveIndent(Integer id, String username, String remarks) {
-                logger.info("Final approving indent ID: {} by user: {}", id, username);
-
-                Indent indent = indentRepository.findById(id)
-                                .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
-
-                // Only approved indents can be final approved (status = 3 in legacy)
-                if (indent.getStatus().getId() != 3) {
-                        throw new IllegalStateException(
-                                        "Only approved indents can be moved to procurement. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
-                Employee currentUser = employeeRepository.findByEmail(username)
-                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
-
-                // Update final approval fields
-                indent.setFinalApprovedBy(currentUser);
-                indent.setFinalApprovedDate(LocalDateTime.now());
-                indent.setFinalRemarks(remarks);
-                // status=5 keeps the smart-router routing PROCUREMENT's next action to procurementApproveIndent()
-                indent.setStatus(entityManager.getReference(IndentStatus.class, 5));
-                // Three-column state must be (approvedStatus=3, finalStatus=4, procurementStatus=4)
-                // so deriveDisplayStatus() returns "Dept. Head Approved" and the frontend
-                // awaitingProcurement flag fires. finalStatus=4 NOT 5 — the matrix entry is (3,4,4).
-                indent.setFinalStatus(entityManager.getReference(IndentStatus.class, 4));
-                indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, 4));
-                indent.setLastModifiedDate(LocalDateTime.now());
-                indent.setLastModifiedBy(currentUser.getEmpNumber());
-
-                indent = indentRepository.save(indent);
-
-                // Record workflow action
-                recordWorkflowAction(indent, currentUser, "FINAL_APPROVED", remarks, 2);
-
-                // Audit log
-                auditService.logEntityChange(
-                                "FINAL_APPROVE",
-                                "Indent",
-                                indent.getId(),
-                                currentUser.getEmpNumber(),
-                                username,
-                                String.format("Final approved indent %s - moved to procurement",
-                                                indent.getIndentNumber()));
-
-                logger.info("Final approved indent {} - moved to procurement", indent.getIndentNumber());
-
-                return toIndentResponse(indent);
-        }
-
-        /**
-         * Procurement Approve indent — creates PO
-         * Legacy status flow: 5 (PROCUREMENT_IN_PROGRESS) → 6 (PO_CREATED)
-         */
-        public IndentResponse procurementApproveIndent(Integer id, String username, String remarks) {
-                logger.info("Procurement approving indent ID: {} by user: {}", id, username);
-
-                Indent indent = indentRepository.findById(id)
-                                .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
-
-                // Only procurement-in-progress indents can be PO created (status = 5 in legacy)
-                if (indent.getStatus().getId() != 5) {
-                        throw new IllegalStateException(
-                                        "Only procurement-in-progress indents can create PO. Current status: "
-                                                        + indent.getStatus().getName());
-                }
-
-                Employee currentUser = employeeRepository.findByEmail(username)
-                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
-
-                // Update procurement approval fields
-                indent.setProcurementBy(currentUser);
-                indent.setStatus(entityManager.getReference(IndentStatus.class, 6)); // PO_CREATED
-                indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, 6));
-                indent.setLastModifiedDate(LocalDateTime.now());
-                indent.setLastModifiedBy(currentUser.getEmpNumber());
-
-                indent = indentRepository.save(indent);
-
-                // Record workflow action
-                recordWorkflowAction(indent, currentUser, "PO_CREATED", remarks, 3);
-
-                // Audit log
-                auditService.logEntityChange(
-                                "PROCUREMENT_APPROVE",
-                                "Indent",
-                                indent.getId(),
-                                currentUser.getEmpNumber(),
-                                username,
-                                String.format("PO created for indent %s", indent.getIndentNumber()));
-
-                logger.info("PO created for indent {}", indent.getIndentNumber());
 
                 return toIndentResponse(indent);
         }
@@ -2002,12 +1897,12 @@ public class IndentService {
                 Indent indent = indentRepository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("Indent not found with ID: " + id));
 
-                // Must be in Dept-Head-Approved state (finalStatus id = 4)
-                if (indent.getFinalStatus() == null || indent.getFinalStatus().getId() != 4) {
-                        throw new IllegalStateException(
-                                        "Procurement update requires Dept Head approval first. Current final status: "
-                                                        + (indent.getFinalStatus() != null ? indent.getFinalStatus().getName() : "none"));
-                }
+                Employee currentUser = employeeRepository.findByEmail(username)
+                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
+
+                // Central guard: Procurement stage only (RM + HOD approved, not rejected/cancelled), and
+                // only a real PROCUREMENT user. ADMIN confers nothing; a rejected indent is refused.
+                assertActor(indent, currentUser, IndentApprovalGuard.Stage.PROCUREMENT);
 
                 // Validate required fields per sub-status
                 if (procurementSubStatus == 7 && (poNumber == null || deliveryDate == null)) {
@@ -2019,9 +1914,6 @@ public class IndentService {
                 if (procurementSubStatus == 9 && deliveryDate == null) {
                         throw new IllegalArgumentException("Cash Buy requires deliveryDate");
                 }
-
-                Employee currentUser = employeeRepository.findByEmail(username)
-                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
                 indent.setProcurementStatus(entityManager.getReference(IndentStatus.class, procurementSubStatus));
                 if (poNumber != null) indent.setPoNumber(poNumber);
@@ -2060,6 +1952,11 @@ public class IndentService {
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
+                // Central guard: only the actor whose turn it is (RM at the RM stage, HOD at the HOD
+                // stage) may ask for more information; no ADMIN, no Procurement, no bystanders.
+                approvalGuard.assertCanActAtCurrentStage(indent, currentUser.getEmpNumber(), callerRoles(),
+                                IndentApprovalGuard.Stage.RM, IndentApprovalGuard.Stage.HOD);
+
                 // Record workflow action for info request
                 recordWorkflowActionWithInfo(indent, currentUser, "INFO_REQUESTED", infoRequested, null, 1);
 
@@ -2078,39 +1975,26 @@ public class IndentService {
         }
 
         /**
-         * Get pending approvals for the calling user.
-         * SUPERVISOR (RM-level): routed to L1 queue (subordinates' submitted indents).
-         * DEPTHEAD / PLANTMANAGER / ADMIN / SUPERADMIN: DeptHead L2 queue.
+         * Pending approvals for the calling user: ONLY the user's own scope, never wider (Package A).
+         *  - holds SUPERVISOR: indents waiting at the RM stage for their direct reports
+         *  - holds DEPTHEAD:   indents waiting at the HOD stage under them (their direct reports' approvals)
+         * A user holding both roles gets both lists. ADMIN / SUPERADMIN / PLANTMANAGER add NOTHING: an
+         * ADMIN-only user gets an empty list (the old global fallback queue is gone). The optional
+         * departmentId only NARROWS the result.
          */
         @Transactional(readOnly = true)
         public List<PendingApprovalResponse> getPendingApprovals(String username, Integer departmentId) {
                 logger.info("Fetching pending approvals for user: {} in department: {}", username, departmentId);
 
-                var auth = org.springframework.security.core.context.SecurityContextHolder
-                                .getContext().getAuthentication();
-                if (auth != null && auth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal cu) {
-                        boolean isSupervisorOnly = cu.roles().contains("SUPERVISOR")
-                                        && cu.roles().stream().noneMatch(r ->
-                                                "DEPTHEAD".equals(r) || "PLANTMANAGER".equals(r)
-                                                || "ADMIN".equals(r) || "SUPERADMIN".equals(r));
-                        if (isSupervisorOnly) {
-                                logger.info("Routing SUPERVISOR {} to L1 RM pending queue", username);
-                                return getPendingL1Approvals(username);
-                        }
-                        boolean isDeptHeadRole = cu.roles().stream()
-                                        .anyMatch(r -> "DEPTHEAD".equals(r) || "PLANTMANAGER".equals(r));
-                        if (isDeptHeadRole) {
-                                logger.info("Routing DEPTHEAD {} to hierarchy-based L2 queue", username);
-                                return getPendingL2Approvals(username);
-                        }
-                }
+                Employee currentUser = employeeRepository.findByEmail(username)
+                                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
-                // ADMIN/SUPERADMIN fallback: global DeptHead queue
-                List<Indent> pendingIndents = (departmentId != null)
-                                ? indentRepository.findDeptHeadQueueByDepartment(departmentId)
-                                : indentRepository.findDeptHeadQueue();
+                List<Indent> scope = new java.util.ArrayList<>(rmQueue(currentUser));
+                scope.addAll(hodQueue(currentUser));
 
-                return pendingIndents.stream()
+                return scope.stream()
+                                .filter(i -> departmentId == null
+                                                || (i.getDepartment() != null && departmentId.equals(i.getDepartment().getId())))
                                 .map(this::toPendingApprovalResponse)
                                 .collect(Collectors.toList());
         }
@@ -2278,7 +2162,10 @@ public class IndentService {
                                 indent.getLastModifiedDate(),
                                 indent.getLastModifiedBy(),
                                 displayStatusFor(indent),
-                                detailResponses);
+                                detailResponses,
+                                IndentApprovalGuard.stageOf(indent).name(),
+                                false,   // caller-specific: set by getIndentById(id, caller) only
+                                false);
         }
 
         private IndentDetailResponse toIndentDetailResponse(IndentDetail detail,
@@ -2461,26 +2348,5 @@ public class IndentService {
         @Transactional(readOnly = true)
         public String previewNextIndentNumber() {
                 return generateLegacyNumericIndentNumber();
-        }
-
-        /**
-         * Check if an employee has a specific role by role code.
-         * Used for Supervisor Auto-Approval logic (DEPTHEAD bypasses L1).
-         *
-         * @param employeeNumber the employee number to check
-         * @param roleCode       the role code to check for (e.g., "DEPTHEAD")
-         * @return true if employee has the active role
-         */
-        private boolean hasRoleByCode(Integer employeeNumber, String roleCode) {
-                if (employeeNumber == null || roleCode == null) {
-                        return false;
-                }
-
-                java.util.List<EmployeeRole> roles = employeeRoleRepository.findByEmployee_EmployeeNumberAndStatus(
-                                employeeNumber, 1); // 1 = active
-
-                return roles.stream()
-                                .anyMatch(er -> er.getRole() != null &&
-                                                roleCode.equalsIgnoreCase(er.getRole().getCode()));
         }
 }

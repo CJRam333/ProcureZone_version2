@@ -35,7 +35,7 @@ import { INDENT_STATUS_COLORS } from '../../constants/indentStatus';
 const IndentApprovalPage: React.FC = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const { user, hasAnyRole } = useAuth();
+    const { user } = useAuth();
 
     // Filter state
     const [searchTerm, setSearchTerm] = useState('');
@@ -192,13 +192,15 @@ const IndentApprovalPage: React.FC = () => {
     const totalElements = data?.totalElements || 0;
     const totalPages = data?.totalPages || 0;
 
-    // Determine approval level based on user roles
+    // Heading from the user's REAL workflow roles. ADMIN / SUPERADMIN / PLANTMANAGER confer no approval
+    // scope (the server returns only the user's own RM / HOD queue), so they never widen this label.
     const getApprovalLevel = (): string => {
-        if (hasAnyRole(['SUPERADMIN', 'ADMIN'])) return 'All Levels';
-        if (hasAnyRole(['INDENT_L3_APPROVER', 'PLANTMANAGER'])) return 'Level 3 (Final)';
-        if (hasAnyRole(['INDENT_L2_APPROVER', 'DEPTHEAD'])) return 'Level 2 (Department)';
-        if (hasAnyRole(['SUPERVISOR'])) return 'Level 1 (RM Review)';
-        if (hasAnyRole(['INDENT_L1_APPROVER'])) return 'Level 1 (Manager)';
+        const roles = user?.roles ?? [];
+        const isRm = roles.includes('SUPERVISOR');
+        const isHod = roles.includes('DEPTHEAD');
+        if (isRm && isHod) return 'RM Review + HOD Approval';
+        if (isHod) return 'HOD Approval';
+        if (isRm) return 'RM Review';
         return 'Approval Queue';
     };
 
