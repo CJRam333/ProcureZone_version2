@@ -119,8 +119,8 @@ class EmailReferenceTraceTest {
         int calls = 0;
         while ((from = src.indexOf(needle, from)) >= 0) {
             int end = src.indexOf(");", from);
-            String call = src.substring(from, end);
-            assertTrue(call.contains(token), file + ": send call without a document reference: " + call.replaceAll("\\s+", " "));
+            String call = src.substring(from, end).replaceAll("\\s+", " ");   // a call may span lines
+            assertTrue(call.contains(token), file + ": send call without a document reference: " + call);
             calls++;
             from = end;
         }

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Form, Button, Alert, Spinner, InputGroup } from 'react-bootstrap';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../../contexts/AuthContext';
 import { getErrorMessage } from '../../api';
+import { takePostLoginTarget } from '../../utils/safeRedirect';
 import { FaBox, FaUser, FaLock, FaEye, FaEyeSlash } from 'react-icons/fa';
 
 const loginSchema = z.object({
@@ -17,6 +18,7 @@ type LoginFormData = z.infer<typeof loginSchema>;
 
 const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -36,7 +38,9 @@ const LoginPage: React.FC = () => {
 
     try {
       await login(data);
-      navigate('/dashboard', { replace: true });
+      // Return to the page the user was sent away from (e.g. the document a mail linked to). Only a relative
+      // in-app path is ever used (safeRedirect.ts); anything else falls back to the dashboard.
+      navigate(takePostLoginTarget((location.state as { from?: unknown } | null)?.from), { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

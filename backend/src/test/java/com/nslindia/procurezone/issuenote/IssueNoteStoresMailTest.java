@@ -127,8 +127,9 @@ class IssueNoteStoresMailTest {
         service.createIssueNote(request(), SUP_RAISER);
 
         ArgumentCaptor<Map<String, Object>> vars = ArgumentCaptor.forClass(Map.class);
+        // Mail-links feature: the creator is no longer CC'd (they get their own ISSUE_NOTE_RAISER_UPDATE instead).
         verify(emailService).sendEmailFromTemplate(eq("ISSUE_NOTE_AUTO_TO_STORES"), vars.capture(),
-                eq(List.of(STORES_MAIL)), eq(List.of("emp" + SUP_RAISER + "@test.local")), isNull(),
+                eq(List.of(STORES_MAIL)), isNull(), isNull(),
                 eq("ISSUE_NOTE"), eq("777"));
         assertEquals("Sunita Supervisor", vars.getValue().get("raisedBy"));      // a name, not "User #110"
         assertEquals("Seed Production", vars.getValue().get("department"));      // a name, not "Dept #5"
@@ -148,11 +149,13 @@ class IssueNoteStoresMailTest {
     }
 
     @Test
-    void aNormalUsersNoteStillMailsTheRmWithTheApprovalTemplate() {
+    void aNormalUsersNoteStillMailsTheRmButWithTheActionRequiredTemplate() {
+        // Mail-links feature: same recipient (the RM), new wording that names the raiser; ISSUE_NOTE_CREATED is
+        // no longer used (its text could not carry "<raiser> raised ..." and the link).
         signIn(RAISER, "Rani Raiser", 5, "USER");
         service.createIssueNote(request(), RAISER);
-        verify(emailService).sendEmailFromTemplate(eq("ISSUE_NOTE_CREATED"), anyMap(), eq(RM_MAIL), isNull(),
-                eq("ISSUE_NOTE"), eq("777"));
+        verify(emailService).sendEmailFromTemplate(eq("ISSUE_NOTE_ACTION_REQUIRED"), anyMap(), eq(List.of(RM_MAIL)),
+                isNull(), isNull(), eq("ISSUE_NOTE"), eq("777"));
         verify(emailService, never()).sendEmailFromTemplate(eq("ISSUE_NOTE_AUTO_TO_STORES"), anyMap(), anyList(),
                 any(), any(), anyString(), anyString());
     }

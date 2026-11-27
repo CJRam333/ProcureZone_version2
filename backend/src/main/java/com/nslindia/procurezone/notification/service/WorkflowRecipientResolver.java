@@ -46,6 +46,16 @@ public class WorkflowRecipientResolver {
      * row, so that employee's workflow mail was silently skipped.
      */
     public Optional<String> reportingManagerEmail(Integer empNumber) {
+        return reportingManager(empNumber)
+                .map(Employee::getEmail)
+                .filter(e -> e != null && !e.isBlank());
+    }
+
+    /**
+     * The reporting manager as an employee (same pick as {@link #reportingManagerEmail}); used where a mail
+     * names who holds a document ("waiting for ..."). Empty when there is none.
+     */
+    public Optional<Employee> reportingManager(Integer empNumber) {
         if (empNumber == null) {
             return Optional.empty();
         }
@@ -55,9 +65,7 @@ public class WorkflowRecipientResolver {
                     empNumber, supervisors.size(), supervisors, supervisors.get(0));
         }
         return supervisors.stream().findFirst()
-                .flatMap(employeeRepository::findById)
-                .map(Employee::getEmail)
-                .filter(e -> e != null && !e.isBlank());
+                .flatMap(employeeRepository::findById);
     }
 
     /**

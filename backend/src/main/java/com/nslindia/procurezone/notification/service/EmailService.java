@@ -72,6 +72,14 @@ public class EmailService {
     @Value("${app.mail.redirect.to:${MAIL_REDIRECT_TO:}}")
     private String redirectToRaw;
 
+    // ---- Direct document links ----------------------------------------------------------------------
+    // Base URL of the web app (env APP_BASE_URL, e.g. http://172.16.9.158 for UAT). Used ONLY to build the
+    // link in indent / issue-note mails. Missing or not an http(s) URL -> no link is built and the mail goes
+    // out without one: a link is never guessed from a host name. Field injection (like fromAddress) so the
+    // constructor stays as it was.
+    @Value("${app.base-url:${APP_BASE_URL:}}")
+    private String baseUrlRaw;
+
     /** Tag written to tbl_email_log.log_triggered_by so redirected rows are distinguishable in SQL. */
     private static final String TRIGGERED_BY_REDIRECTED = "SYSTEM [REDIRECTED]";
     private static final String TRIGGERED_BY_REDIRECT_BLOCKED = "SYSTEM [REDIRECT-BLOCKED]";
@@ -99,6 +107,7 @@ public class EmailService {
     @PostConstruct
     void applySmtpTimeoutDefaults() {
         logRedirectPolicyAtStartup();
+        logBaseUrlAtStartup();
         if (mailSender instanceof JavaMailSenderImpl impl) {
             Properties props = impl.getJavaMailProperties();
             props.putIfAbsent("mail.smtp.connectiontimeout", "5000");
@@ -125,6 +134,37 @@ public class EmailService {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
+    }
+
+    private void logBaseUrlAtStartup() {
+        if (DocumentLinks.normalizeBaseUrl(baseUrlRaw).isPresent()) {
+            log.info("[EMAIL-LINKS] Document links in mails use base URL {}", DocumentLinks.normalizeBaseUrl(baseUrlRaw).get());
+        } else if (baseUrlRaw == null || baseUrlRaw.isBlank()) {
+            log.warn("[EMAIL-LINKS] app.base-url / APP_BASE_URL is NOT set - indent and issue-note mails are sent "
+                    + "WITHOUT a direct link. Set APP_BASE_URL (for example http://172.16.9.158) to add links.");
+        } else {
+            log.warn("[EMAIL-LINKS] app.base-url / APP_BASE_URL '{}' is not a valid http(s) URL - indent and "
+                    + "issue-note mails are sent WITHOUT a direct link. Use a value like http://172.16.9.158.",
+                    baseUrlRaw);
+        }
+    }
+
+    /**
+     * Adds the document link to a mail's variables: {@code ${documentLink}} (bare URL, empty if none) and
+     * {@code ${linkBlock}} (button + the URL as visible text, empty if none). Done HERE, from the reference
+     * every indent / issue-note mail already carries, so no workflow mail can forget its link. A variable the
+     * caller already set is left alone. A mail whose template has no such placeholder is unaffected.
+     */
+    private Map<String, Object> withDocumentLink(Map<String, Object> variables, String referenceType,
+            String referenceId) {
+        Map<String, Object> merged = variables == null ? new java.util.HashMap<>() : new java.util.HashMap<>(variables);
+        java.util.Optional<String> url = DocumentLinks.url(baseUrlRaw, referenceType, referenceId);
+        if (url.isEmpty() && DocumentLinks.route(referenceType, referenceId).isPresent()) {
+            log.debug("[EMAIL-LINKS] no base URL configured - mail {} {} carries no link", referenceType, referenceId);
+        }
+        merged.putIfAbsent("documentLink", url.orElse(""));
+        merged.putIfAbsent("linkBlock", DocumentLinks.linkBlock(url));
+        return merged;
     }
 
     private void logRedirectPolicyAtStartup() {
@@ -267,8 +307,9 @@ public class EmailService {
             return false;
         }
 
-        String subject = replacePlaceholders(template.getSubject(), variables);
-        String body = replacePlaceholders(template.getBody(), variables);
+        Map<String, Object> mailVariables = withDocumentLink(variables, referenceType, referenceId);
+        String subject = replacePlaceholders(template.getSubject(), mailVariables);
+        String body = replacePlaceholders(template.getBody(), mailVariables);
 
         EmailRequest request = EmailRequest.builder()
                 .subject(subject)

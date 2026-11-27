@@ -143,12 +143,17 @@ class IndentRejectMailTest {
     }
 
     @Test
-    void aProcurementRejectSendsNoMailAsBefore() {
+    void aProcurementRejectNowTellsTheRaiserAndNobodyElse() {
+        // Mail-links feature: this used to send nothing (no template). The raiser now gets INDENT_RAISER_UPDATE.
         store(15, atProcurementStage(RAISER, RM));
         signIn(PROCUREMENT_USER, "PROCUREMENT");
         service.rejectIndent(15, "emp" + PROCUREMENT_USER + "@test.local", "cannot source");
-        verify(emailService, never()).sendEmailFromTemplate(anyString(), anyMap(), anyString(), any(), anyString(),
-                anyString());
+        verify(emailService).sendEmailFromTemplate(eq("INDENT_RAISER_UPDATE"), anyMap(), eq(RAISER_MAIL), isNull(),
+                eq("INDENT"), eq("15"));
+        verify(emailService, never()).sendEmailFromTemplate(eq("INDENT_L1_REJECTED"), anyMap(), anyString(), any(),
+                anyString(), anyString());
+        verify(emailService, never()).sendEmailFromTemplate(eq("INDENT_L2_REJECTED"), anyMap(), anyString(), any(),
+                anyString(), anyString());
         verify(emailService, never()).sendEmailFromTemplate(anyString(), anyMap(), anyList(), any(), any(),
                 anyString(), anyString());
     }

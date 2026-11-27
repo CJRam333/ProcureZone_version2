@@ -12,6 +12,7 @@ import com.nslindia.procurezone.masterdata.repository.CompanyRepository;
 import com.nslindia.procurezone.masterdata.repository.DepartmentRepository;
 import com.nslindia.procurezone.masterdata.repository.MaterialRepository;
 import com.nslindia.procurezone.masterdata.repository.SectionRepository;
+import com.nslindia.procurezone.notification.service.WorkflowMailRules;
 import com.nslindia.procurezone.notification.service.EmailService;
 import com.nslindia.procurezone.repository.CompanyEmployeeRepository;
 import com.nslindia.procurezone.repository.EmployeeReportingRepository;
@@ -205,9 +206,9 @@ public class IssueNoteService {
         // Email notification
         final IssueNote savedNote = issueNote;
         java.util.Map<String, Object> createdVars = new HashMap<>();
-        createdVars.put("createdBy", "User #" + userId);
+        createdVars.put("createdBy", personName(userId));
         createdVars.put("issuedTo", savedNote.getIssuedTo() != null ? savedNote.getIssuedTo() : "N/A");
-        createdVars.put("department", "Dept #" + savedNote.getDepartmentId());
+        createdVars.put("department", departmentNameOf(savedNote));
         sendIssueNoteNotification("ISSUE_NOTE_CREATED", savedNote, createdVars);
 
         // Audit log
@@ -341,9 +342,9 @@ public class IssueNoteService {
 
         log.info("Issue note {} RM approved", issueNote.getIssueNoteNumber());
         java.util.Map<String, Object> rmApprovedVars = new HashMap<>();
-        rmApprovedVars.put("approverName", "User #" + userId);
+        rmApprovedVars.put("approverName", personName(userId));
         rmApprovedVars.put("approvalDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
-        rmApprovedVars.put("department", "Dept #" + issueNote.getDepartmentId());
+        rmApprovedVars.put("department", departmentNameOf(issueNote));
         sendIssueNoteNotification("ISSUE_NOTE_RM_APPROVED", issueNote, rmApprovedVars);
         return mapToResponse(issueNote);
     }
@@ -387,10 +388,10 @@ public class IssueNoteService {
 
         log.info("Issue note {} RM rejected", issueNote.getIssueNoteNumber());
         java.util.Map<String, Object> rmRejectedVars = new HashMap<>();
-        rmRejectedVars.put("rejectorName", "User #" + userId);
+        rmRejectedVars.put("rejectorName", personName(userId));
         rmRejectedVars.put("rejectionDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         rmRejectedVars.put("reason", request.reason() != null ? request.reason() : "No reason provided");
-        rmRejectedVars.put("department", "Dept #" + issueNote.getDepartmentId());
+        rmRejectedVars.put("department", departmentNameOf(issueNote));
         sendIssueNoteNotification("ISSUE_NOTE_RM_REJECTED", issueNote, rmRejectedVars);
         return mapToResponse(issueNote);
     }
@@ -455,8 +456,8 @@ public class IssueNoteService {
 
         log.info("Issue note {} goods issued successfully", issueNote.getIssueNoteNumber());
         java.util.Map<String, Object> issuedVars = new HashMap<>();
-        issuedVars.put("issuedByName", "User #" + userId);
-        issuedVars.put("department", "Dept #" + issueNote.getDepartmentId());
+        issuedVars.put("issuedByName", personName(userId));
+        issuedVars.put("department", departmentNameOf(issueNote));
         issuedVars.put("issueDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         sendIssueNoteNotification("ISSUE_NOTE_ISSUED", issueNote, issuedVars);
         return mapToResponse(issueNote);
@@ -498,10 +499,10 @@ public class IssueNoteService {
 
         log.info("Issue note {} rejected by stores", issueNote.getIssueNoteNumber());
         java.util.Map<String, Object> storesRejectedVars = new HashMap<>();
-        storesRejectedVars.put("rejectorName", "User #" + userId);
+        storesRejectedVars.put("rejectorName", personName(userId));
         storesRejectedVars.put("rejectionDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         storesRejectedVars.put("reason", request.reason() != null ? request.reason() : "No reason provided");
-        storesRejectedVars.put("department", "Dept #" + issueNote.getDepartmentId());
+        storesRejectedVars.put("department", departmentNameOf(issueNote));
         sendIssueNoteNotification("ISSUE_NOTE_STORES_REJECTED", issueNote, storesRejectedVars);
         return mapToResponse(issueNote);
     }
@@ -1087,79 +1088,201 @@ public class IssueNoteService {
                 buildAuditDetails(issueNote, "Materials returned to stores", extraDetails));
 
         log.info("Issue note {} materials returned successfully", issueNote.getIssueNoteNumber());
+        // Mail-links feature: the raiser is told the materials were returned (there was no mail for this event).
+        // Never blocks the return: sendIssueNoteNotification catches everything.
+        java.util.Map<String, Object> returnedVars = new HashMap<>();
+        returnedVars.put("returnedByName", personName(userId));
+        returnedVars.put("returnReason", request.returnReason() != null ? request.returnReason() : "No reason provided");
+        sendIssueNoteNotification(EVENT_RETURNED, issueNote, returnedVars);
         return mapToResponse(issueNote);
     }
 
-    // Workflow email routing (legacy "route to next actor, CC previous actor"):
-    //   ISSUE_NOTE_CREATED     -> creator's RM (the approver), no CC
-    //   ISSUE_NOTE_RM_APPROVED -> Procurement (stores), CC the creator
-    //   all others (RM-rejected / goods-issued / stores-rejected) -> the creator, no CC
+    // Workflow email routing (mail-links feature). Two kinds of mail per event:
+    //   NEXT ACTOR  (ISSUE_NOTE_ACTION_REQUIRED, or ISSUE_NOTE_AUTO_TO_STORES for a Supervisor's / HOD's own note):
+    //       created -> creator's RM; created by Supervisor/HOD -> Stores; RM approved -> Stores. No CC to the raiser.
+    //   RAISER      (ISSUE_NOTE_RAISER_UPDATE: "what happened, who holds it now"): created, RM approved, returned.
+    //       RM-rejected / goods-issued / stores-rejected go to the raiser with their own existing templates.
+    // The direct link is added by EmailService from the ISSUE_NOTE reference. A raiser without a valid
+    // name@domain address gets no raiser mail (one INFO line); that never skips the next actor's mail.
+    private static final String EVENT_RETURNED = "ISSUE_NOTE_RETURNED";   // routing key only: no template of this name
+
+    private String personName(Integer empNumber) {
+        if (empNumber == null) {
+            return "N/A";
+        }
+        try {
+            return employeeRepository.findById(empNumber)
+                    .map(e -> e.getEmpName() != null && !e.getEmpName().isBlank() ? e.getEmpName() : "Employee " + empNumber)
+                    .orElse("Employee " + empNumber);
+        } catch (Exception e) {
+            return "Employee " + empNumber;
+        }
+    }
+
+    private String departmentNameOf(IssueNote issueNote) {
+        try {
+            String name = issueNote.getDepartmentId() != null
+                    ? departmentRepository.findById(issueNote.getDepartmentId()).map(d -> d.getName()).orElse(null) : null;
+            return name != null ? name : "N/A";
+        } catch (Exception e) {
+            return "N/A";
+        }
+    }
+
     private void sendIssueNoteNotification(String templateCode, IssueNote issueNote,
             java.util.Map<String, Object> extraVars) {
         try {
             Employee creator = employeeRepository.findById(issueNote.getCreatedBy()).orElse(null);
-            if (creator == null || creator.getEmail() == null) {
-                log.warn("Cannot send {} - no creator email for issue note {}", templateCode,
-                        issueNote.getIssueNoteNumber());
+            if (creator == null) {
+                log.warn("Cannot send {} - raiser {} not found for issue note {}", templateCode,
+                        issueNote.getCreatedBy(), issueNote.getIssueNoteNumber());
                 return;
             }
             java.util.Map<String, Object> vars = new HashMap<>(extraVars);
             vars.put("issueNoteNumber", issueNote.getIssueNoteNumber());
             vars.put("issueDate", issueNote.getIssueDate() != null
                     ? issueNote.getIssueDate().toLocalDate().toString() : "N/A");
+            String deptName = departmentNameOf(issueNote);
+            vars.put("department", deptName);
+            String raisedBy = creator.getEmpName() != null && !creator.getEmpName().isBlank()
+                    ? creator.getEmpName() : "Employee " + creator.getEmpNumber();
+            String number = issueNote.getIssueNoteNumber();
 
             switch (templateCode) {
                 case "ISSUE_NOTE_CREATED" -> {
                     if (Boolean.TRUE.equals(issueNote.getSupervisorBypass())) {
                         // Package B: a Supervisor's / HOD's own note skips approval and is already at the
-                        // Stores stage, so tell Stores (CC the creator) - never the creator's manager.
+                        // Stores stage, so tell Stores - never the creator's manager.
                         java.util.List<String> storesEmails = workflowRecipientResolver.procurementEmails();
                         if (storesEmails.isEmpty()) {
                             log.warn("No Stores recipients resolved for issue note {} - ISSUE_NOTE_CREATED not sent",
-                                    issueNote.getIssueNoteNumber());
-                            return;
+                                    number);
+                        } else {
+                            // Package C item 10: own template (ISSUE_NOTE_CREATED says "submitted for RM approval").
+                            java.util.Map<String, Object> storesVars = new HashMap<>(vars);
+                            storesVars.put("raisedBy", raisedBy);
+                            emailService.sendEmailFromTemplate("ISSUE_NOTE_AUTO_TO_STORES", storesVars, storesEmails,
+                                    null, null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
                         }
-                        // Package C item 10: ISSUE_NOTE_CREATED says "submitted for RM approval / requires your
-                        // approval", which is wrong for Stores. This case has its own template, with real names
-                        // (the shared vars carry only "User #id" / "Dept #id").
-                        java.util.Map<String, Object> storesVars = new HashMap<>(vars);
-                        storesVars.put("raisedBy", creator.getEmpName() != null ? creator.getEmpName()
-                                : "Employee " + creator.getEmpNumber());
-                        String deptName = issueNote.getDepartmentId() != null
-                                ? departmentRepository.findById(issueNote.getDepartmentId())
-                                        .map(d -> d.getName()).orElse(null) : null;
-                        storesVars.put("department", deptName != null ? deptName : "N/A");
-                        emailService.sendEmailFromTemplate("ISSUE_NOTE_AUTO_TO_STORES", storesVars, storesEmails,
-                                java.util.List.of(creator.getEmail()), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
+                        sendRaiserUpdate(issueNote, creator, "waiting for Stores", "Your issue note was submitted",
+                                "You raised issue note " + number + ". No approval stage applies to you, so it is now "
+                                        + "waiting for Stores to issue it.",
+                                "Stores", storesEmails);
                         return;
                     }
-                    // Route to the creator's RM (the approver). Skip (warn) if none resolves,
-                    // rather than mail a "pending your approval" notice to the creator.
-                    String rmEmail = workflowRecipientResolver
-                            .reportingManagerEmail(creator.getEmpNumber()).orElse(null);
+                    // Route to the creator's RM (the approver). Skip (warn) if none resolves, rather than
+                    // mail a "pending your approval" notice to the wrong person.
+                    String rmEmail = workflowRecipientResolver.reportingManagerEmail(creator.getEmpNumber()).orElse(null);
+                    String rmName = workflowRecipientResolver.reportingManager(creator.getEmpNumber())
+                            .map(e -> e.getEmpName() != null && !e.getEmpName().isBlank() ? e.getEmpName()
+                                    : "your Reporting Manager")
+                            .orElse("your Reporting Manager");
                     if (rmEmail == null) {
-                        log.warn("No RM recipient resolved for issue note {} — ISSUE_NOTE_CREATED not sent",
-                                issueNote.getIssueNoteNumber());
-                        return;
+                        log.warn("No RM recipient resolved for issue note {} — approval mail not sent", number);
+                    } else {
+                        sendActionRequired(issueNote, raisedBy, deptName, "raised by " + raisedBy + ", needs your approval",
+                                "New issue note needs your approval",
+                                raisedBy + " raised issue note " + number + ". It needs your approval as Reporting Manager.",
+                                "Waiting for your approval (Reporting Manager)", java.util.List.of(rmEmail));
                     }
-                    emailService.sendEmailFromTemplate(templateCode, vars, rmEmail, null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
+                    sendRaiserUpdate(issueNote, creator, "waiting for " + rmName,
+                            "Your issue note was submitted",
+                            "You raised issue note " + number + ". It is now waiting for " + rmName
+                                    + " (Reporting Manager) to approve.",
+                            rmName + " (Reporting Manager)", rmEmail == null ? java.util.List.of() : java.util.List.of(rmEmail));
                 }
                 case "ISSUE_NOTE_RM_APPROVED" -> {
-                    // Route to Procurement (stores), CC the creator.
+                    // Next actor: Stores. The raiser is NOT CC'd any more: they get their own tracking mail.
                     java.util.List<String> procurementEmails = workflowRecipientResolver.procurementEmails();
+                    String approver = String.valueOf(vars.getOrDefault("approverName", "Your Reporting Manager"));
                     if (procurementEmails.isEmpty()) {
                         log.warn("No Procurement recipients resolved for issue note {} — ISSUE_NOTE_RM_APPROVED not sent",
-                                issueNote.getIssueNoteNumber());
+                                number);
+                    } else {
+                        sendActionRequired(issueNote, raisedBy, deptName, "raised by " + raisedBy + ", ready for Stores",
+                                "Issue note approved by RM, ready for Stores",
+                                raisedBy + " raised issue note " + number + ". " + approver
+                                        + " (Reporting Manager) approved it. It is ready for you to issue, or to reject if "
+                                        + "the stock is not available.",
+                                "Waiting for Stores", procurementEmails);
+                    }
+                    sendRaiserUpdate(issueNote, creator, "approved by RM, waiting for Stores",
+                            "Your issue note was approved by your Reporting Manager",
+                            approver + " (Reporting Manager) approved issue note " + number
+                                    + ". It is now waiting for Stores to issue it.",
+                            "Stores", procurementEmails);
+                }
+                case EVENT_RETURNED -> sendRaiserUpdate(issueNote, creator, "materials returned to Stores",
+                        "Materials were returned to Stores",
+                        String.valueOf(vars.getOrDefault("returnedByName", "Stores")) + " recorded the return of the "
+                                + "materials issued on issue note " + number + ". Reason: "
+                                + vars.getOrDefault("returnReason", "No reason provided") + ".",
+                        "Nobody: the issue note is closed (returned)", java.util.List.of());
+                default -> {
+                    // RM-rejected / goods-issued / stores-rejected: the raiser's own mail (existing templates).
+                    if (!WorkflowMailRules.isValidEmail(creator.getEmail())) {
+                        log.info("{} not sent to the raiser of issue note {} (employee {}): no valid name@domain email address",
+                                templateCode, number, creator.getEmpNumber());
                         return;
                     }
-                    emailService.sendEmailFromTemplate(templateCode, vars, procurementEmails,
-                            java.util.List.of(creator.getEmail()), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
+                    emailService.sendEmailFromTemplate(templateCode, vars, creator.getEmail(), null, "ISSUE_NOTE",
+                            String.valueOf(issueNote.getId()));
                 }
-                default -> emailService.sendEmailFromTemplate(templateCode, vars, creator.getEmail(), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
             }
         } catch (Exception e) {
             log.error("Error sending {} for issue note {}: {}", templateCode,
                     issueNote.getIssueNoteNumber(), e.getMessage(), e);
+        }
+    }
+
+    /** Next-actor mail ("<raiser> raised issue note X ..."), with the direct link added by EmailService. */
+    private void sendActionRequired(IssueNote issueNote, String raisedBy, String deptName, String subjectSuffix,
+            String headline, String message, String statusText, java.util.List<String> to) {
+        java.util.Map<String, Object> v = new HashMap<>();
+        v.put("issueNoteNumber", issueNote.getIssueNoteNumber());
+        v.put("department", deptName);
+        v.put("raisedBy", raisedBy);
+        v.put("subjectSuffix", subjectSuffix);
+        v.put("headline", headline);
+        v.put("message", message);
+        v.put("statusText", statusText);
+        v.put("eventDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+        emailService.sendEmailFromTemplate("ISSUE_NOTE_ACTION_REQUIRED", v, to, null, null, "ISSUE_NOTE",
+                String.valueOf(issueNote.getId()));
+    }
+
+    /**
+     * Raiser tracking mail: what happened and who holds the note now. Skipped (one INFO line) when the raiser has
+     * no valid email, and when the raiser is also one of the next actors (that mail already reaches them: ONE mail).
+     * Never throws: a failure never blocks the business action.
+     */
+    private void sendRaiserUpdate(IssueNote issueNote, Employee creator, String subjectSuffix, String headline,
+            String message, String holder, java.util.List<String> nextActors) {
+        try {
+            if (!WorkflowMailRules.isValidEmail(creator.getEmail())) {
+                log.info("Tracking mail not sent to the raiser of issue note {} (employee {}): no valid name@domain email address",
+                        issueNote.getIssueNoteNumber(), creator.getEmpNumber());
+                return;
+            }
+            if (WorkflowMailRules.contains(nextActors, creator.getEmail())) {
+                log.info("Tracking mail for issue note {} not sent separately: the raiser (employee {}) is also the next "
+                        + "actor and already gets that mail", issueNote.getIssueNoteNumber(), creator.getEmpNumber());
+                return;
+            }
+            java.util.Map<String, Object> v = new HashMap<>();
+            v.put("issueNoteNumber", issueNote.getIssueNoteNumber());
+            v.put("department", departmentNameOf(issueNote));
+            v.put("raisedBy", creator.getEmpName() != null && !creator.getEmpName().isBlank()
+                    ? creator.getEmpName() : "Employee " + creator.getEmpNumber());
+            v.put("subjectSuffix", subjectSuffix);
+            v.put("headline", headline);
+            v.put("message", message);
+            v.put("holder", holder);
+            v.put("eventDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+            emailService.sendEmailFromTemplate("ISSUE_NOTE_RAISER_UPDATE", v, creator.getEmail(), null, "ISSUE_NOTE",
+                    String.valueOf(issueNote.getId()));
+        } catch (Exception e) {
+            log.error("Error sending tracking mail for issue note {}: {}", issueNote.getIssueNoteNumber(), e.getMessage(), e);
         }
     }
 }

@@ -39,6 +39,7 @@ import com.nslindia.procurezone.masterdata.UnitOfMeasure;
 import com.nslindia.procurezone.masterdata.repository.SectionRepository;
 import com.nslindia.procurezone.notification.dto.EmailAttachment;
 import com.nslindia.procurezone.notification.service.EmailService;
+import com.nslindia.procurezone.notification.service.WorkflowMailRules;
 import com.nslindia.procurezone.notification.service.WorkflowRecipientResolver;
 import com.nslindia.procurezone.report.dto.IndentPdfData;
 import com.nslindia.procurezone.report.service.PdfReportService;
@@ -778,9 +779,7 @@ public class IndentService {
                 try {
                         // Get indent creator
                         Employee indentCreator = indent.getEmployee();
-                        if (indentCreator == null || indentCreator.getEmail() == null) {
-                                logger.warn("Cannot send cancellation notification - no creator email for indent {}",
-                                                indent.getIndentNumber());
+                        if (!raiserMailable(indent, "Cancellation mail")) {
                                 return;
                         }
 
@@ -1428,36 +1427,128 @@ public class IndentService {
         // RM (L1) approved: route to the DEPT HEAD (next approver — the RM's own reporting manager,
         // matching the hierarchy-scoped L2 queue), CC the creator. If no Dept Head resolves, skip
         // (surfaced as a warning) rather than mail the wrong person.
+        // Mail-links feature: the Dept Head gets INDENT_ACTION_REQUIRED ("<raiser> raised ... RM approved ... needs
+        // your approval", with a link) and the RAISER gets INDENT_RAISER_UPDATE ("approved by RM, waiting for
+        // <Dept Head>"). The creator is no longer CC'd on the Dept Head's mail: they have their own mail now, so
+        // nobody gets two.
         private void sendL1ApprovalNotification(Indent indent, Employee approver) {
+                java.util.List<String> nextActors = java.util.List.of();
+                String holder = "your Department Head";
                 try {
                         Employee indentCreator = indent.getEmployee();
                         String deptHeadEmail = approver != null
                                         ? workflowRecipientResolver.deptHeadEmailAboveRm(approver.getEmpNumber()).orElse(null)
                                         : null;
+                        if (approver != null) {
+                                holder = workflowRecipientResolver.reportingManager(approver.getEmpNumber())
+                                                .map(e -> nameOf(e, "your Department Head"))
+                                                .orElse("your Department Head");
+                        }
                         if (deptHeadEmail == null) {
                                 logger.warn("No Dept Head recipient resolved for indent {} — L1-approval email not sent",
                                                 indent.getIndentNumber());
-                                return;
+                        } else {
+                                nextActors = java.util.List.of(deptHeadEmail);
+                                String raisedBy = nameOf(indentCreator, "N/A");
+                                sendActionRequired(indent, "raised by " + raisedBy + ", needs your approval",
+                                                "Indent approved by RM, now needs your approval",
+                                                raisedBy + " raised indent " + indent.getIndentNumber() + ". "
+                                                                + nameOf(approver, "The Reporting Manager")
+                                                                + " (Reporting Manager) approved it and it now needs your approval as Department Head.",
+                                                "Waiting for your approval (Department Head)",
+                                                nextActors, null, null);
                         }
-
-                        java.util.Map<String, Object> variables = new java.util.HashMap<>();
-                        variables.put("indentNumber", indent.getIndentNumber());
-                        variables.put("creatorName", indentCreator != null ? indentCreator.getFullName() : "N/A");
-                        variables.put("approverName", approver.getFullName());
-                        variables.put("approvalDate", LocalDateTime.now().format(
-                                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
-                        variables.put("remarks", indent.getRemarks() != null ? indent.getRemarks() : "No remarks");
-                        variables.put("department",
-                                        indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
-
-                        java.util.List<String> cc = (indentCreator != null && indentCreator.getEmail() != null)
-                                        ? java.util.List.of(indentCreator.getEmail())
-                                        : null;
-                        emailService.sendEmailFromTemplate("INDENT_L1_APPROVED", variables, deptHeadEmail, cc,
-                                        "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L1 approval notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
+                }
+                sendRaiserUpdate(indent, "approved by RM, waiting for " + holder,
+                                "Your indent was approved by your Reporting Manager",
+                                nameOf(approver, "Your Reporting Manager") + " (Reporting Manager) approved indent "
+                                                + indent.getIndentNumber() + ". It is now waiting for " + holder
+                                                + " (Department Head) to approve.",
+                                holder + " (Department Head)", nextActors);
+        }
+
+        private static String nameOf(Employee e, String fallback) {
+                return e != null && e.getFullName() != null && !e.getFullName().isBlank() ? e.getFullName() : fallback;
+        }
+
+        /**
+         * The raiser can be mailed only when they have a real name@domain address. 12 non-LDAP accounts carry a
+         * plain username instead: a send there only fails, so it is skipped with one INFO line. Never blocks.
+         */
+        private boolean raiserMailable(Indent indent, String what) {
+                Employee raiser = indent.getEmployee();
+                if (raiser == null) {
+                        logger.warn("{} not sent to the raiser: indent {} has no raiser", what, indent.getIndentNumber());
+                        return false;
+                }
+                if (!WorkflowMailRules.isValidEmail(raiser.getEmail())) {
+                        logger.info("{} not sent to the raiser of indent {} (employee {}): no valid name@domain email address",
+                                        what, indent.getIndentNumber(), raiser.getEmpNumber());
+                        return false;
+                }
+                return true;
+        }
+
+        /**
+         * Next-actor mail (RM / Dept Head / Procurement): "&lt;raiser&gt; raised indent X ...", with the direct link.
+         * The raiser is never CC'd here (they get their own tracking mail). Never throws into the caller's flow.
+         */
+        private void sendActionRequired(Indent indent, String subjectSuffix, String headline, String message,
+                        String statusText, java.util.List<String> to, java.util.List<String> cc,
+                        java.util.List<EmailAttachment> attachments) {
+                Employee raiser = indent.getEmployee();
+                java.util.Map<String, Object> variables = new java.util.HashMap<>();
+                variables.put("indentNumber", indent.getIndentNumber());
+                variables.put("department", indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
+                variables.put("raisedBy", nameOf(raiser, "N/A"));
+                variables.put("subjectSuffix", subjectSuffix);
+                variables.put("headline", headline);
+                variables.put("message", message);
+                variables.put("statusText", statusText);
+                variables.put("eventDate", LocalDateTime.now().format(
+                                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                java.util.List<String> safeCc = raiser != null ? WorkflowMailRules.without(cc, raiser.getEmail()) : cc;
+                emailService.sendEmailFromTemplate("INDENT_ACTION_REQUIRED", variables, to, safeCc, attachments,
+                                "INDENT", String.valueOf(indent.getId()));
+        }
+
+        /**
+         * Raiser tracking mail: what just happened and who holds the indent now. Sent on every workflow event.
+         * Skipped (one INFO line) when the raiser has no valid email; skipped when the raiser is also one of the
+         * next actors ({@code nextActors}), because that mail already reaches them (ONE mail, not two).
+         * A failure is logged and swallowed: it never blocks the business action.
+         */
+        private void sendRaiserUpdate(Indent indent, String subjectSuffix, String headline, String message,
+                        String holder, java.util.List<String> nextActors) {
+                try {
+                        if (!raiserMailable(indent, "Tracking mail")) {
+                                return;
+                        }
+                        Employee raiser = indent.getEmployee();
+                        if (WorkflowMailRules.contains(nextActors, raiser.getEmail())) {
+                                logger.info("Tracking mail for indent {} not sent separately: the raiser (employee {}) is also "
+                                                + "the next actor and already gets that mail", indent.getIndentNumber(),
+                                                raiser.getEmpNumber());
+                                return;
+                        }
+                        java.util.Map<String, Object> variables = new java.util.HashMap<>();
+                        variables.put("indentNumber", indent.getIndentNumber());
+                        variables.put("department", indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
+                        variables.put("raisedBy", nameOf(raiser, "N/A"));
+                        variables.put("subjectSuffix", subjectSuffix);
+                        variables.put("headline", headline);
+                        variables.put("message", message);
+                        variables.put("holder", holder);
+                        variables.put("eventDate", LocalDateTime.now().format(
+                                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                        emailService.sendEmailFromTemplate("INDENT_RAISER_UPDATE", variables, raiser.getEmail(), null,
+                                        "INDENT", String.valueOf(indent.getId()));
+                } catch (Exception e) {
+                        logger.error("Error sending tracking mail for indent {}: {}", indent.getIndentNumber(),
+                                        e.getMessage(), e);
                 }
         }
 
@@ -1468,46 +1559,56 @@ public class IndentService {
         // attached, CC the creator's RM. Also invoked on the DEPTHEAD (no reporting manager) submit bypass
         // (indent goes straight to Procurement). Skips (with a warning) if no procurement recipient.
         private void sendL2ApprovalNotification(Indent indent, Employee approver) {
+                java.util.List<String> procurementEmails = java.util.List.of();
+                Employee indentCreator = indent.getEmployee();
+                // The approver IS the raiser on the Dept Head submit bypass (no approval stage applies).
+                boolean selfRaised = approver != null && indentCreator != null
+                                && java.util.Objects.equals(approver.getEmpNumber(), indentCreator.getEmpNumber());
                 try {
-                        java.util.List<String> procurementEmails = workflowRecipientResolver.procurementEmails();
+                        procurementEmails = workflowRecipientResolver.procurementEmails();
                         if (procurementEmails.isEmpty()) {
                                 logger.warn("No Procurement recipients resolved for indent {} — final-approval email not sent",
                                                 indent.getIndentNumber());
-                                return;
+                        } else {
+                                // CC the creator's RM (the previous actor in the chain).
+                                java.util.List<String> cc = indentCreator != null
+                                                ? workflowRecipientResolver.reportingManagerEmail(indentCreator.getEmpNumber())
+                                                                .map(java.util.List::of).orElse(null)
+                                                : null;
+
+                                // Attach a PDF of the indent (best-effort — a PDF failure must not block the mail).
+                                java.util.List<EmailAttachment> attachments = null;
+                                byte[] pdf = buildIndentPdf(indent);
+                                if (pdf != null) {
+                                        attachments = java.util.List.of(
+                                                        EmailAttachment.pdf("indent-" + indent.getIndentNumber() + ".pdf", pdf));
+                                }
+
+                                String raisedBy = nameOf(indentCreator, "N/A");
+                                sendActionRequired(indent, "raised by " + raisedBy + ", ready for Procurement",
+                                                selfRaised ? "Indent from a Department Head, ready for Procurement"
+                                                                : "Indent approved by Department Head, ready for Procurement",
+                                                selfRaised
+                                                                ? raisedBy + " (Department Head) raised indent " + indent.getIndentNumber()
+                                                                                + ". No approval stage applies, so it came straight to Procurement."
+                                                                : raisedBy + " raised indent " + indent.getIndentNumber() + ". "
+                                                                                + nameOf(approver, "The Department Head")
+                                                                                + " (Department Head) approved it. It is now with Procurement.",
+                                                "Waiting for Procurement", procurementEmails, cc, attachments);
                         }
-                        Employee indentCreator = indent.getEmployee();
-
-                        java.util.Map<String, Object> variables = new java.util.HashMap<>();
-                        variables.put("indentNumber", indent.getIndentNumber());
-                        variables.put("creatorName", indentCreator != null ? indentCreator.getFullName() : "N/A");
-                        variables.put("approverName", approver != null ? approver.getFullName() : "N/A");
-                        variables.put("approvalDate", LocalDateTime.now().format(
-                                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
-                        variables.put("remarks",
-                                        indent.getFinalRemarks() != null ? indent.getFinalRemarks() : "No remarks");
-                        variables.put("department",
-                                        indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
-
-                        // CC the creator's RM (the previous actor in the chain).
-                        java.util.List<String> cc = indentCreator != null
-                                        ? workflowRecipientResolver.reportingManagerEmail(indentCreator.getEmpNumber())
-                                                        .map(java.util.List::of).orElse(null)
-                                        : null;
-
-                        // Attach a PDF of the indent (best-effort — a PDF failure must not block the mail).
-                        java.util.List<EmailAttachment> attachments = null;
-                        byte[] pdf = buildIndentPdf(indent);
-                        if (pdf != null) {
-                                attachments = java.util.List.of(
-                                                EmailAttachment.pdf("indent-" + indent.getIndentNumber() + ".pdf", pdf));
-                        }
-
-                        emailService.sendEmailFromTemplate("INDENT_L2_APPROVED", variables,
-                                        procurementEmails, cc, attachments, "INDENT", String.valueOf(indent.getId()));
                 } catch (Exception e) {
                         logger.error("Error sending L2 approval notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
                 }
+                sendRaiserUpdate(indent,
+                                selfRaised ? "submitted, waiting for Procurement" : "approved by Department Head, waiting for Procurement",
+                                selfRaised ? "Your indent was submitted" : "Your indent was approved by the Department Head",
+                                selfRaised
+                                                ? "You raised indent " + indent.getIndentNumber() + ". No approval stage applies to you, "
+                                                                + "so it is now waiting for Procurement."
+                                                : nameOf(approver, "The Department Head") + " (Department Head) approved indent "
+                                                                + indent.getIndentNumber() + ". It is now waiting for Procurement.",
+                                "Procurement team", procurementEmails);
         }
 
         private void sendL1RejectionNotification(Indent indent, Employee rejector) {
@@ -1517,9 +1618,7 @@ public class IndentService {
         private void sendL1RejectionNotification(Indent indent, Employee rejector, String remarks) {
                 try {
                         Employee indentCreator = indent.getEmployee();
-                        if (indentCreator == null || indentCreator.getEmail() == null) {
-                                logger.warn("Cannot send L1 rejection notification - no creator email for indent {}",
-                                                indent.getIndentNumber());
+                        if (!raiserMailable(indent, "L1 rejection mail")) {
                                 return;
                         }
                         java.util.Map<String, Object> variables = new java.util.HashMap<>();
@@ -1546,9 +1645,7 @@ public class IndentService {
         private void sendL2RejectionNotification(Indent indent, Employee rejector, String remarks) {
                 try {
                         Employee indentCreator = indent.getEmployee();
-                        if (indentCreator == null || indentCreator.getEmail() == null) {
-                                logger.warn("Cannot send L2 rejection notification - no creator email for indent {}",
-                                                indent.getIndentNumber());
+                        if (!raiserMailable(indent, "L2 rejection mail")) {
                                 return;
                         }
                         java.util.Map<String, Object> variables = new java.util.HashMap<>();
@@ -1602,22 +1699,31 @@ public class IndentService {
                                                         creator != null ? creator.getEmpNumber() : null).orElse(null)
                                         : workflowRecipientResolver.reportingManagerEmail(
                                                         creator != null ? creator.getEmpNumber() : null).orElse(null);
+                        String approverLabel = supervisorRaiser ? "Department Head" : "Reporting Manager";
+                        String holder = workflowRecipientResolver
+                                        .reportingManager(creator != null ? creator.getEmpNumber() : null)
+                                        .map(e -> nameOf(e, "your " + approverLabel)).orElse("your " + approverLabel);
+                        java.util.List<String> nextActors = primary == null ? java.util.List.of() : java.util.List.of(primary);
                         if (primary == null) {
-                                logger.warn("No {} recipient resolved for submitted indent {} — INDENT_CREATED not sent",
+                                logger.warn("No {} recipient resolved for submitted indent {} — approval mail not sent",
                                                 supervisorRaiser ? "Dept Head" : "RM", indent.getIndentNumber());
-                                return;
+                        } else {
+                                String raisedBy = nameOf(creator, "N/A");
+                                sendActionRequired(indent, "raised by " + raisedBy + ", needs your approval",
+                                                "New indent needs your approval",
+                                                supervisorRaiser
+                                                                ? raisedBy + " (Supervisor) raised indent " + indent.getIndentNumber()
+                                                                                + ". Reporting Manager approval does not apply to a Supervisor, so it needs your approval as Department Head."
+                                                                : raisedBy + " raised indent " + indent.getIndentNumber()
+                                                                                + ". It needs your approval as Reporting Manager.",
+                                                "Waiting for your approval (" + approverLabel + ")",
+                                                nextActors, null, null);
                         }
-
-                        java.util.Map<String, Object> variables = new java.util.HashMap<>();
-                        variables.put("indentNumber", indent.getIndentNumber());
-                        variables.put("creatorName", creator != null ? creator.getFullName() : "N/A");
-                        variables.put("department",
-                                        indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
-                        variables.put("deliveryDate", indent.getDeliveryDate() != null
-                                        ? indent.getDeliveryDate().toString() : "N/A");
-
-                        emailService.sendEmailFromTemplate("INDENT_CREATED", variables, primary, null,
-                                        "INDENT", String.valueOf(indent.getId()));
+                        sendRaiserUpdate(indent, "waiting for " + holder,
+                                        "Your indent was submitted",
+                                        "You raised indent " + indent.getIndentNumber() + ". It is now waiting for " + holder
+                                                        + " (" + approverLabel + ") to approve.",
+                                        holder + " (" + approverLabel + ")", nextActors);
                 } catch (Exception e) {
                         logger.error("Error sending submitted notification for indent {}: {}",
                                         indent.getIndentNumber(), e.getMessage(), e);
@@ -1632,9 +1738,7 @@ public class IndentService {
                         String poNumber, String remarks) {
                 try {
                         Employee creator = indent.getEmployee();
-                        if (creator == null || creator.getEmail() == null) {
-                                logger.warn("Cannot send procurement-status notification - no creator email for indent {}",
-                                                indent.getIndentNumber());
+                        if (!raiserMailable(indent, "Procurement-status mail")) {
                                 return;
                         }
 
@@ -1755,6 +1859,13 @@ public class IndentService {
                                 String.format("Procurement rejected indent %s: %s", indent.getIndentNumber(), remarks));
 
                 logger.info("Procurement rejected indent {}", indent.getIndentNumber());
+
+                // The raiser is told (there is no next actor: the indent is closed). Never blocks the reject.
+                sendRaiserUpdate(indent, "rejected by Procurement", "Your indent was rejected by Procurement",
+                                nameOf(currentUser, "Procurement") + " (Procurement) rejected indent " + indent.getIndentNumber()
+                                                + ". Reason: " + (remarks != null && !remarks.isBlank() ? remarks : "No reason provided")
+                                                + ". Please review and raise a corrected indent if needed.",
+                                "Nobody: the indent is closed (rejected)", java.util.List.of());
 
                 return toIndentResponse(indent);
         }

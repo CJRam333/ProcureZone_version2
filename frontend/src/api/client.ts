@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from "axios";
 import { toast } from "react-toastify";
 import queryClient from "../queryClient";
+import { rememberPostLoginPath } from "../utils/safeRedirect";
 
 const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api/v1";
@@ -40,6 +41,8 @@ apiClient.interceptors.response.use(
         // Only 401 means "not authenticated" and warrants a full logout.
         if (error.response?.status === 401 && !originalRequest._retry) {
             originalRequest._retry = true;
+            // Remember the page so login can return to it (a mail link opened with a stale session).
+            rememberPostLoginPath(window.location.pathname + window.location.search);
             ["accessToken", "refreshToken", "user", "procurezone_settings"].forEach(
                 (key) => localStorage.removeItem(key)
             );
