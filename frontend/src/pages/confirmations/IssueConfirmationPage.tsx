@@ -21,7 +21,6 @@ interface IssueConfirmItem {
   requestedQty: number;
   approvedQty: number;
   issuedQty?: number;
-  uomCode: string;
   status: 'PENDING_ISSUE' | 'ISSUED' | 'PARTIAL_ISSUE';
   purpose: string;
 }
@@ -134,7 +133,7 @@ const IssueConfirmationPage: React.FC = () => {
     {
       key: 'approvedQty',
       label: 'Approved Qty',
-      render: (row: IssueConfirmItem) => `${row.approvedQty} ${row.uomCode}`,
+      render: (row: IssueConfirmItem) => `${row.approvedQty}`,
     },
     {
       key: 'issueDate',
@@ -302,7 +301,7 @@ const IssueConfirmationPage: React.FC = () => {
                   </tr>
                   <tr>
                     <th>Approved Quantity</th>
-                    <td>{selectedItem.approvedQty} {selectedItem.uomCode}</td>
+                    <td>{selectedItem.approvedQty}</td>
                   </tr>
                   <tr>
                     <th>Requested By</th>
@@ -321,7 +320,7 @@ const IssueConfirmationPage: React.FC = () => {
                   min={0}
                 />
                 <Form.Text className="text-muted">
-                  Max: {selectedItem.approvedQty} {selectedItem.uomCode}
+                  Max: {selectedItem.approvedQty}
                 </Form.Text>
               </Form.Group>
 

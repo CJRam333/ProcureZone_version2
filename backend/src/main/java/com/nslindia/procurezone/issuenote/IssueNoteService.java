@@ -5,7 +5,6 @@ import com.nslindia.procurezone.audit.AuditService;
 import com.nslindia.procurezone.common.exception.ResourceNotFoundException;
 import com.nslindia.procurezone.identity.Employee;
 import com.nslindia.procurezone.identity.EmployeeRepository;
-import com.nslindia.procurezone.inventory.InventoryService;
 import com.nslindia.procurezone.mapping.CompanyPlantMaterialMapRepository;
 import com.nslindia.procurezone.issuenote.dto.*;
 import com.nslindia.procurezone.masterdata.PlantRepository;
@@ -13,7 +12,6 @@ import com.nslindia.procurezone.masterdata.repository.CompanyRepository;
 import com.nslindia.procurezone.masterdata.repository.DepartmentRepository;
 import com.nslindia.procurezone.masterdata.repository.MaterialRepository;
 import com.nslindia.procurezone.masterdata.repository.SectionRepository;
-import com.nslindia.procurezone.masterdata.repository.UnitOfMeasureRepository;
 import com.nslindia.procurezone.notification.service.EmailService;
 import com.nslindia.procurezone.repository.CompanyEmployeeRepository;
 import com.nslindia.procurezone.repository.EmployeeReportingRepository;
@@ -49,7 +47,6 @@ public class IssueNoteService {
 
     private final IssueNoteRepository issueNoteRepository;
     private final AuditService auditService;
-    private final InventoryService inventoryService;
     private final EmailService emailService;
     // Shared workflow email routing (reuse of the RM/Procurement resolution used by the queues).
     private final com.nslindia.procurezone.notification.service.WorkflowRecipientResolver workflowRecipientResolver;
@@ -62,7 +59,8 @@ public class IssueNoteService {
     private final SectionRepository sectionRepository;
     private final PlantRepository plantRepository;
     private final MaterialRepository materialRepository;
-    private final UnitOfMeasureRepository unitOfMeasureRepository;
+    // THE central approval check: stage derivation + who may act (see IssueNoteApprovalGuard).
+    private final IssueNoteApprovalGuard approvalGuard;
     private final IssueNoteDetailQtyAuditRepository qtyAuditRepository;
 
     /** Sanity ceiling for any line-item quantity (business rule: no monotonic/stock limit). */
@@ -101,8 +99,10 @@ public class IssueNoteService {
         // Generate issue note number
         String issueNoteNumber = generateIssueNoteNumber();
 
-        // Supervisor bypass: DEPTHEAD creators skip RM and go directly to Stores
-        boolean isDeptHead = isCreatorDeptHead();
+        // Package B routing: a Supervisor's or an HOD's OWN issue note needs no approval and goes
+        // straight to Stores. A normal user's note goes (after submit) to their own RM only, never the HOD.
+        // ADMIN confers nothing: an ADMIN-only caller never reaches here (controller role gate).
+        boolean directToStores = IssueNoteApprovalGuard.raisesDirectToStores(callerRoles());
 
         // Capture optional geo metadata server-side from the creating employee's record. These are
         // informational only and must NEVER block creation — every lookup is null-safe and any
@@ -147,13 +147,13 @@ public class IssueNoteService {
                 .purpose(request.purpose())
                 .comments(request.comments())
                 .createdBy(userId)
-                .status(isDeptHead ? 3 : 1) // DEPTHEAD skips RM, goes directly to stores
+                .status(directToStores ? 3 : 1) // Supervisor / HOD skip approval, go directly to stores
                 // Two-column workflow model (legacy convention, same as production data):
                 // approvedStatus 1=pending RM, 3=RM approved; storesByStatus 1=pending stores.
-                // DEPTHEAD bypass lands directly in the stores queue as (3,1).
-                .approvedStatus(isDeptHead ? 3 : 1)
+                // Supervisor / HOD bypass lands directly in the stores queue as (3,1).
+                .approvedStatus(directToStores ? 3 : 1)
                 .storesByStatus(1)
-                .supervisorBypass(isDeptHead)
+                .supervisorBypass(directToStores)
                 .lastModifiedDate(LocalDateTime.now())
                 .lastModifiedBy(userId)
                 .build();
@@ -187,7 +187,6 @@ public class IssueNoteService {
                     .issueNote(issueNote)
                     .materialId(lineItem.materialId())
                     .companyId(lineItem.companyId())
-                    .unitOfMeasureId(lineItem.unitOfMeasureId())
                     .quantity(lineItem.quantity())
                     .quantityStores(lineItem.quantityStores())
                     .rate(lineItem.rate())
@@ -233,10 +232,19 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
+        // Creator-only: nobody submits someone else's note.
+        if (userId == null || !userId.equals(issueNote.getCreatedBy())) {
+            throw forbidden("Only the employee who raised this issue note can submit it.");
+        }
+
         if (!issueNote.canBeSubmitted()) {
             throw new IllegalStateException("Issue Note cannot be submitted in current state: " +
                     issueNote.getStatusDescription());
         }
+
+        // Fail loudly NOW if the raiser has no / two / a self-referencing reporting manager, instead of
+        // leaving the note stuck at the RM stage with nobody able to approve it.
+        approvalGuard.assertRmResolvable(issueNote);
 
         issueNote.setStatus(2); // Pending Approval
         issueNote.setLastModifiedDate(LocalDateTime.now());
@@ -258,49 +266,6 @@ public class IssueNoteService {
     }
 
     /**
-     * Approve issue note (Manager)
-     */
-    @Transactional
-    public IssueNoteResponse approve(Integer id, ApproveIssueNoteRequest request, Integer userId) {
-        log.info("Approving issue note {}", id);
-
-        IssueNote issueNote = findById(id);
-
-        if (!issueNote.canBeApproved()) {
-            throw new IllegalStateException("Issue Note cannot be approved in current state: " +
-                    issueNote.getStatusDescription()
-                    + ". It must be RM approved first, or have supervisor bypass enabled.");
-        }
-
-        issueNote.setStatus(4); // Approved
-        issueNote.setApprovedBy(userId);
-        issueNote.setApprovedByDate(LocalDateTime.now());
-        issueNote.setApprovedStatus(1); // Approved
-        issueNote.setApprovedRemarks(request.remarks());
-        issueNote.setComments((issueNote.getComments() != null ? issueNote.getComments() : "") +
-                "\nApproval remarks: " + request.remarks());
-        issueNote.setLastModifiedDate(LocalDateTime.now());
-        issueNote.setLastModifiedBy(userId);
-
-        issueNote = issueNoteRepository.save(issueNote);
-
-        // Audit log
-        Map<String, Object> extraDetails = new HashMap<>();
-        extraDetails.put("approver", userId);
-        extraDetails.put("approvalRemarks", request.remarks());
-        auditService.logEntityChange(
-                "ISSUE_NOTE_APPROVED",
-                ENTITY_TYPE,
-                issueNote.getId(),
-                userId,
-                "User " + userId,
-                buildAuditDetails(issueNote, "Approved by manager", extraDetails));
-
-        log.info("Issue note {} approved", issueNote.getIssueNoteNumber());
-        return mapToResponse(issueNote);
-    }
-
-    /**
      * RM (Reporting Manager) Approve issue note
      */
     @Transactional
@@ -309,11 +274,9 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
-        if (!issueNote.canBeRmApproved()) {
-            throw new IllegalStateException("Issue Note cannot be RM approved in current state: " +
-                    issueNote.getStatusDescription()
-                    + ". Either not pending RM approval or supervisor bypass is enabled.");
-        }
+        // Central guard: the note must be AT the RM stage and the caller must be the raiser's own
+        // Reporting Manager (holding SUPERVISOR). Never the raiser, never ADMIN, never an HOD by role.
+        approvalGuard.assertCanActOn(issueNote, userId, callerRoles(), IssueNoteApprovalGuard.Stage.RM);
 
         // Pass 3 — optional per-line RM quantity adjustments. The requester's original quantity
         // (issue_note_details_quantity) is NEVER overwritten; the RM value goes to the new
@@ -394,10 +357,8 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
-        if (!issueNote.canBeRmRejected()) {
-            throw new IllegalStateException("Issue Note cannot be RM rejected in current state: " +
-                    issueNote.getStatusDescription());
-        }
+        // Central guard: RM stage only, by the raiser's own Reporting Manager only.
+        approvalGuard.assertCanActOn(issueNote, userId, callerRoles(), IssueNoteApprovalGuard.Stage.RM);
 
         issueNote.setStatus(5); // Rejected by RM
         issueNote.setRmApprovedBy(userId);
@@ -435,48 +396,6 @@ public class IssueNoteService {
     }
 
     /**
-     * Reject issue note by manager
-     */
-    @Transactional
-    public IssueNoteResponse rejectByManager(Integer id, RejectIssueNoteRequest request, Integer userId) {
-        log.info("Rejecting issue note {} by manager", id);
-
-        IssueNote issueNote = findById(id);
-
-        if (!issueNote.canBeRejectedByManager()) {
-            throw new IllegalStateException("Issue Note cannot be rejected in current state: " +
-                    issueNote.getStatusDescription());
-        }
-
-        issueNote.setStatus(6); // Rejected by Manager
-        issueNote.setApprovedBy(userId);
-        issueNote.setApprovedByDate(LocalDateTime.now());
-        issueNote.setApprovedStatus(6); // Rejected (from tbl_indent_status)
-        issueNote.setApprovedRemarks(request.reason());
-        issueNote.setComments((issueNote.getComments() != null ? issueNote.getComments() : "") +
-                "\nManager rejection reason: " + request.reason());
-        issueNote.setLastModifiedDate(LocalDateTime.now());
-        issueNote.setLastModifiedBy(userId);
-
-        issueNote = issueNoteRepository.save(issueNote);
-
-        // Audit log
-        Map<String, Object> extraDetails = new HashMap<>();
-        extraDetails.put("rejectedBy", userId);
-        extraDetails.put("rejectionReason", request.reason());
-        auditService.logEntityChange(
-                "ISSUE_NOTE_REJECTED_MANAGER",
-                ENTITY_TYPE,
-                issueNote.getId(),
-                userId,
-                "User " + userId,
-                buildAuditDetails(issueNote, "Rejected by manager", extraDetails));
-
-        log.info("Issue note {} rejected by manager", issueNote.getIssueNoteNumber());
-        return mapToResponse(issueNote);
-    }
-
-    /**
      * Issue goods from stores (critical - updates inventory)
      */
     @Transactional
@@ -485,10 +404,8 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
-        if (!issueNote.canBeIssued()) {
-            throw new IllegalStateException("Issue Note cannot be issued in current state: " +
-                    issueNote.getStatusDescription());
-        }
+        // Central guard: Stores stage only, by a Stores user (ISSUECONFIRM / PROCUREMENT), never the raiser.
+        approvalGuard.assertCanActOn(issueNote, userId, callerRoles(), IssueNoteApprovalGuard.Stage.STORES);
 
         // Stock availability check — read the SAME source the creation/dropdown path uses:
         // tbl_map_company_plant_material.map_quantity_stores (CompanyPlantMaterialMap.quantity),
@@ -554,10 +471,8 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
-        if (!issueNote.canBeRejectedByStores()) {
-            throw new IllegalStateException("Issue Note cannot be rejected by stores in current state: " +
-                    issueNote.getStatusDescription());
-        }
+        // Central guard: Stores stage only, by a Stores user, never the raiser.
+        approvalGuard.assertCanActOn(issueNote, userId, callerRoles(), IssueNoteApprovalGuard.Stage.STORES);
 
         issueNote.setStatus(9); // Rejected by Stores
         issueNote.setStoresBy(userId);
@@ -599,6 +514,11 @@ public class IssueNoteService {
         log.info("Cancelling issue note {}", id);
 
         IssueNote issueNote = findById(id);
+
+        // Creator-only: nobody cancels someone else's note (ADMIN included).
+        if (userId == null || !userId.equals(issueNote.getCreatedBy())) {
+            throw forbidden("Only the employee who raised this issue note can cancel it.");
+        }
 
         if (!issueNote.canBeCancelled()) {
             throw new IllegalStateException("Issue Note cannot be cancelled in current state: " +
@@ -687,6 +607,26 @@ public class IssueNoteService {
     }
 
     /**
+     * Issue note for a specific caller: the same response plus {@code canApprove} (RM approve/reject)
+     * and {@code canIssue} (Stores issue/reject), computed by the central guard so the UI shows action
+     * buttons exactly when the server would accept the action (instead of guessing from roles, which
+     * is true for every ADMIN).
+     */
+    @Transactional(readOnly = true)
+    public IssueNoteResponse getById(Integer id, com.nslindia.procurezone.security.UserPrincipal caller) {
+        IssueNote issueNote = findById(id);
+        IssueNoteResponse response = mapToResponse(issueNote);
+        if (caller == null || caller.employeeNumber() == null) {
+            return response;
+        }
+        boolean canApprove = approvalGuard.canActOn(issueNote, caller.employeeNumber(), caller.roles(),
+                IssueNoteApprovalGuard.Stage.RM);
+        boolean canIssue = approvalGuard.canActOn(issueNote, caller.employeeNumber(), caller.roles(),
+                IssueNoteApprovalGuard.Stage.STORES);
+        return response.withActions(canApprove, canIssue);
+    }
+
+    /**
      * Get issue note by number
      */
     @Transactional(readOnly = true)
@@ -701,9 +641,20 @@ public class IssueNoteService {
      * Get pending RM approval queue (for supervisors/reporting managers)
      */
     @Transactional(readOnly = true)
-    public Page<IssueNoteSummaryResponse> getPendingRmApproval(int page, int size) {
+    public Page<IssueNoteSummaryResponse> getPendingRmApproval(int page, int size, Integer actorEmpNumber) {
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "issueDate"));
-        return issueNoteRepository.findPendingRmApproval(pageable)
+        // Package B: ONLY the caller's own direct reports' notes, and only for a SUPERVISOR. ADMIN /
+        // SUPERADMIN / HOD-by-role add nothing: an ADMIN-only caller gets an empty queue (no more
+        // company-wide list). Same predicate as the guard's RM stage (status 2 + approvedStatus 1).
+        if (actorEmpNumber == null || !callerRoles().contains(IssueNoteApprovalGuard.ROLE_SUPERVISOR)) {
+            return Page.empty(pageable);
+        }
+        List<Integer> directReports = employeeReportingRepository.findSubordinateNumbers(actorEmpNumber).stream()
+                .filter(n -> n != null && !n.equals(actorEmpNumber)).distinct().collect(Collectors.toList());
+        if (directReports.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        return issueNoteRepository.findPendingRmApprovalForCreators(directReports, pageable)
                 .map(this::mapToSummaryResponse);
     }
 
@@ -721,9 +672,17 @@ public class IssueNoteService {
      * Get pending issue queue (for store keepers)
      */
     @Transactional(readOnly = true)
-    public Page<IssueNoteSummaryResponse> getPendingIssue(int page, int size) {
+    public Page<IssueNoteSummaryResponse> getPendingIssue(int page, int size, Integer actorEmpNumber) {
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "issueDate"));
-        return issueNoteRepository.findPendingIssue(pageable)
+        // Package B: the Stores queue is for Stores users only (ISSUECONFIRM / PROCUREMENT) and never
+        // lists a note the caller raised themselves. Same predicate as the guard's STORES stage.
+        java.util.Set<String> roles = callerRoles();
+        if (actorEmpNumber == null
+                || !(roles.contains(IssueNoteApprovalGuard.ROLE_ISSUECONFIRM)
+                        || roles.contains(IssueNoteApprovalGuard.ROLE_PROCUREMENT))) {
+            return Page.empty(pageable);
+        }
+        return issueNoteRepository.findPendingIssue(actorEmpNumber, pageable)
                 .map(this::mapToSummaryResponse);
     }
 
@@ -799,11 +758,22 @@ public class IssueNoteService {
                 .orElseThrow(() -> new ResourceNotFoundException(ERROR_NOT_FOUND + id));
     }
 
-    private boolean isCreatorDeptHead() {
+    /**
+     * Normalized roles of the signed-in caller, from the security context (same source as every other
+     * role check). Empty when there is no principal, which makes the guard deny: fail closed.
+     */
+    private static java.util.Set<String> callerRoles() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) return false;
-        return auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_DEPTHEAD".equals(a.getAuthority()));
+        if (auth != null && auth.getPrincipal() instanceof com.nslindia.procurezone.security.UserPrincipal p
+                && p.roles() != null) {
+            return p.roles();
+        }
+        return java.util.Set.of();
+    }
+
+    private static org.springframework.web.server.ResponseStatusException forbidden(String message) {
+        return new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.FORBIDDEN, message);
     }
 
     /**
@@ -909,8 +879,6 @@ public class IssueNoteService {
                 .map(d -> {
                     var material = d.getMaterialId() != null
                             ? materialRepository.findById(d.getMaterialId()).orElse(null) : null;
-                    var uom = d.getUnitOfMeasureId() != null
-                            ? unitOfMeasureRepository.findById(d.getUnitOfMeasureId()).orElse(null) : null;
                     // Effective = RM-adjusted if set, else the requester's original.
                     BigDecimal effective = d.getRmQuantity() != null ? d.getRmQuantity() : d.getQuantity();
                     return new IssueNoteResponse.IssueNoteDetailResponse(
@@ -919,8 +887,6 @@ public class IssueNoteService {
                             material != null ? material.getCode() : null,
                             material != null ? material.getName() : null,
                             material != null ? material.getDescription() : null,
-                            d.getUnitOfMeasureId(),
-                            uom != null ? uom.getCode() : null,
                             d.getQuantity(),
                             d.getRmQuantity(),
                             effective,
@@ -992,7 +958,10 @@ public class IssueNoteService {
                 issueNote.getLastModifiedDate(),
                 issueNote.getLastModifiedBy(),
                 detailResponses,
-                totalAmount);
+                totalAmount,
+                IssueNoteApprovalGuard.stageOf(issueNote).name(),
+                false,   // caller-specific: set by getById(id, caller) only
+                false);
     }
 
     private IssueNoteSummaryResponse mapToSummaryResponse(IssueNote issueNote) {
@@ -1002,12 +971,10 @@ public class IssueNoteService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         // Compact per-line item summary for the list-page Items hover-preview. Batch-load this
-        // note's material names + UOMs once (one query each) to avoid a per-line N+1; companies are
+        // note's material names once (one query) to avoid a per-line N+1; companies are
         // resolved via the shared Map-repo resolver, cached per distinct material.
         List<Integer> materialIds = details.stream()
                 .map(d -> d.getMaterialId()).filter(id -> id != null).distinct().collect(Collectors.toList());
-        List<Integer> uomIds = details.stream()
-                .map(d -> d.getUnitOfMeasureId()).filter(id -> id != null).distinct().collect(Collectors.toList());
         Map<Integer, String> materialNameById = new HashMap<>();
         Map<Integer, String> materialDescById = new HashMap<>();
         if (!materialIds.isEmpty()) {
@@ -1016,18 +983,12 @@ public class IssueNoteService {
                 materialDescById.put(m.getId(), m.getDescription());
             });
         }
-        Map<Integer, String> uomCodeById = new HashMap<>();
-        if (!uomIds.isEmpty()) {
-            unitOfMeasureRepository.findAllById(uomIds)
-                    .forEach(u -> uomCodeById.put(u.getId(), u.getCode()));
-        }
         Map<Integer, String> companiesByMaterial = new HashMap<>();
         List<IssueNoteSummaryResponse.ItemSummary> items = details.stream()
                 .map(d -> new IssueNoteSummaryResponse.ItemSummary(
                         materialNameById.get(d.getMaterialId()),
                         materialDescById.get(d.getMaterialId()),
                         resolveLineCompany(d.getCompanyId(), d.getMaterialId(), companiesByMaterial),
-                        uomCodeById.get(d.getUnitOfMeasureId()),
                         d.getQuantity()))
                 .collect(Collectors.toList());
 
@@ -1083,8 +1044,8 @@ public class IssueNoteService {
     // =====================================================
 
     /**
-     * B.2 FIX: Return issued materials back to stores
-     * Reverses inventory transaction and updates status to RETURNED
+     * B.2 FIX: Return issued materials back to stores.
+     * Records the return and updates status to RETURNED. It does NOT touch stock (SAP-only, Package B).
      */
     @Transactional
     public IssueNoteResponse returnIssuedMaterials(Integer id, ReturnIssueNoteRequest request, Integer userId) {
@@ -1092,25 +1053,13 @@ public class IssueNoteService {
 
         IssueNote issueNote = findById(id);
 
-        if (!issueNote.canBeReturned()) {
-            throw new IllegalStateException("Issue Note cannot be returned in current state: " +
-                    issueNote.getStatusDescription() + ". Only ISSUED notes can be returned.");
-        }
+        // Central guard: only an ISSUED note can be returned, and only by a Stores user.
+        approvalGuard.assertCanActOn(issueNote, userId, callerRoles(), IssueNoteApprovalGuard.Stage.ISSUED);
 
-        // Reverse inventory transaction - add stock back
-        for (IssueNoteDetails detail : issueNote.getDetails()) {
-            inventoryService.addStock(
-                    detail.getMaterialId(),
-                    issueNote.getPlantId(),
-                    issueNote.getCompanyId(),
-                    detail.getUnitOfMeasureId(),
-                    detail.getQuantity(),
-                    detail.getRate(), // Use original rate
-                    "ISSUE_RETURN",
-                    issueNote.getIssueNoteNumber() + "-RTN",
-                    issueNote.getId(),
-                    "Material returned to stores. Reason: " + request.returnReason());
-        }
+        // Package B: NO stock change here. Stock changes only through the SAP CSV import; the old
+        // inventoryService.addStock(...) call created inventory rows from nothing (and needed a UOM per
+        // line, which the issue note no longer carries). The return is recorded (status, comments, audit)
+        // and Stores corrects the physical stock in SAP.
 
         // Update issue note status
         issueNote.setStatus(10); // Returned
@@ -1161,6 +1110,19 @@ public class IssueNoteService {
 
             switch (templateCode) {
                 case "ISSUE_NOTE_CREATED" -> {
+                    if (Boolean.TRUE.equals(issueNote.getSupervisorBypass())) {
+                        // Package B: a Supervisor's / HOD's own note skips approval and is already at the
+                        // Stores stage, so tell Stores (CC the creator) - never the creator's manager.
+                        java.util.List<String> storesEmails = workflowRecipientResolver.procurementEmails();
+                        if (storesEmails.isEmpty()) {
+                            log.warn("No Stores recipients resolved for issue note {} - ISSUE_NOTE_CREATED not sent",
+                                    issueNote.getIssueNoteNumber());
+                            return;
+                        }
+                        emailService.sendEmailFromTemplate(templateCode, vars, storesEmails,
+                                java.util.List.of(creator.getEmail()), null);
+                        return;
+                    }
                     // Route to the creator's RM (the approver). Skip (warn) if none resolves,
                     // rather than mail a "pending your approval" notice to the creator.
                     String rmEmail = workflowRecipientResolver

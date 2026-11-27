@@ -46,7 +46,9 @@ public record CreateIssueNoteRequest(
             // payloads leave it null and the display falls back to the multi-company resolver.
             Integer companyId,
 
-            @NotNull(message = "Unit of Measure ID is required") Integer unitOfMeasureId,
+            // NOTE (Package B): there is deliberately NO unit-of-measure here. The issue note no longer
+            // collects a UOM (the material master has none to derive it from); the DB column stays nullable.
+            // Clients that still send "unitOfMeasureId" are tolerated and the value is ignored.
 
             @NotNull(message = "Quantity is required") @Positive(message = "Quantity must be greater than 0") @DecimalMax(value = "99999", message = "Quantity cannot exceed 99999") BigDecimal quantity,
 

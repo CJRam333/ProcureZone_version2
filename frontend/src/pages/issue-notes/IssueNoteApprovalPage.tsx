@@ -34,7 +34,7 @@ import { IssueNote, IssueNoteStatus } from '../../api/issueNotes';
 const IssueNoteApprovalPage: React.FC = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const { hasAnyRole } = useAuth();
+    const { user } = useAuth();
 
     // Filter state
     const [searchTerm, setSearchTerm] = useState('');
@@ -51,9 +51,13 @@ const IssueNoteApprovalPage: React.FC = () => {
     const [rejectionReason, setRejectionReason] = useState('');
     const [error, setError] = useState<string | null>(null);
 
-    // Determine if user is stores or manager
-    const isStores = hasAnyRole(['ISSUECONFIRM', 'ADMIN', 'SUPERADMIN']);
-    const isManager = hasAnyRole(['PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'SUPERVISOR']);
+    // Flow is User -> RM -> Stores (no manager / HOD stage). The RM must hold SUPERVISOR; Stores is
+    // ISSUECONFIRM / PROCUREMENT. ADMIN / SUPERADMIN / DEPTHEAD / PLANTMANAGER confer nothing here
+    // (hasAnyRole is true for every ADMIN, so the real roles are read directly). The server's guard
+    // still decides WHO may act on each row (raiser's own RM only; never the raiser).
+    const roleList = user?.roles ?? [];
+    const isStores = roleList.includes('ISSUECONFIRM') || roleList.includes('PROCUREMENT');
+    const isManager = roleList.includes('SUPERVISOR');
 
     // Fetch issue notes pending action
     const { data, isLoading, refetch, isFetching } = useQuery({
@@ -69,7 +73,7 @@ const IssueNoteApprovalPage: React.FC = () => {
 
     // Approve mutation (for manager approval)
     const approveMutation = useMutation({
-        mutationFn: (id: number) => issueNotesApi.approve(id, { remarks }),
+        mutationFn: (id: number) => issueNotesApi.rmApprove(id, { remarks }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['issue-notes-approval'] });
             queryClient.invalidateQueries({ queryKey: ['issue-notes'] });
@@ -96,7 +100,7 @@ const IssueNoteApprovalPage: React.FC = () => {
 
     // Reject mutation
     const rejectMutation = useMutation({
-        mutationFn: (id: number) => issueNotesApi.reject(id, { reason: rejectionReason }),
+        mutationFn: (id: number) => issueNotesApi.rmReject(id, { reason: rejectionReason }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['issue-notes-approval'] });
             queryClient.invalidateQueries({ queryKey: ['issue-notes'] });
@@ -331,7 +335,7 @@ const IssueNoteApprovalPage: React.FC = () => {
                                                     >
                                                         <FaEye />
                                                     </Button>
-                                                    {(note.status === IssueNoteStatus.PENDING_RM_APPROVAL || note.status === IssueNoteStatus.RM_APPROVED) && isManager && (
+                                                    {note.status === IssueNoteStatus.PENDING_RM_APPROVAL && isManager && (
                                                         <>
                                                             <Button
                                                                 variant="success"
@@ -349,7 +353,7 @@ const IssueNoteApprovalPage: React.FC = () => {
                                                             </Button>
                                                         </>
                                                     )}
-                                                    {(note.status === IssueNoteStatus.APPROVED_BY_MANAGER || note.status === IssueNoteStatus.PENDING_STORE_ISSUE) && isStores && (
+                                                    {note.status === IssueNoteStatus.RM_APPROVED && isStores && (
                                                         <Button
                                                             variant="info"
                                                             title="Issue Materials"

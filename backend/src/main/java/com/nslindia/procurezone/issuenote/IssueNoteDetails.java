@@ -43,7 +43,10 @@ public class IssueNoteDetails {
     @Column(name = "issue_note_details_company")
     private Integer companyId;
 
-    @Column(name = "issue_note_details_umo", nullable = false)
+    // Package B: the issue note no longer collects a UOM, so this is NULLABLE - matching the database
+    // (issue_note_details_umo is already nullable; 99% of existing lines have NULL). The column and any
+    // legacy value are kept; nothing writes it any more and nothing displays it.
+    @Column(name = "issue_note_details_umo")
     private Integer unitOfMeasureId;
 
     @Column(name = "issue_note_details_quantity", nullable = false, precision = 20, scale = 2)

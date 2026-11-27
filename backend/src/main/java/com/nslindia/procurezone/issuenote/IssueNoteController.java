@@ -60,10 +60,11 @@ public class IssueNoteController {
 
         /**
          * Create a new issue note
-         * Authorized: REQUESTER, EMPLOYEE, ADMIN
+         * Authorized: USER, SUPERVISOR, DEPTHEAD. ADMIN / SUPERADMIN confer no right to raise (Package B).
+         * A Supervisor's or HOD's own note goes straight to Stores; a normal user's goes to their own RM.
          */
         @PostMapping
-        @PreAuthorize("hasAnyRole('USER', 'SUPERVISOR', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        @PreAuthorize("hasAnyRole('USER', 'SUPERVISOR', 'DEPTHEAD')")
         public ResponseEntity<Map<String, Object>> createIssueNote(
                         @Valid @RequestBody CreateIssueNoteRequest request,
                         Authentication authentication) {
@@ -108,8 +109,10 @@ public class IssueNoteController {
          */
         @GetMapping("/{id}")
         @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
-        public ResponseEntity<Map<String, Object>> getIssueNoteById(@PathVariable Integer id) {
-                IssueNoteResponse response = issueNoteService.getById(id);
+        public ResponseEntity<Map<String, Object>> getIssueNoteById(@PathVariable Integer id,
+                        Authentication authentication) {
+                UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
+                IssueNoteResponse response = issueNoteService.getById(id, principal);
 
                 Map<String, Object> responseMap = new HashMap<>();
                 responseMap.put("success", true);
@@ -140,10 +143,9 @@ public class IssueNoteController {
          * Changes status from 1 (Created) to 2 (Pending Approval)
          */
         @PostMapping("/{id}/submit")
-        // DEPTHEAD is allowed to CREATE issue notes, so it must also be allowed to SUBMIT them
-        // (symptom 6: create succeeded then submit threw AccessDenied). Kept aligned with the
-        // create endpoint's role set (USER/SUPERVISOR/DEPTHEAD/ADMIN/SUPERADMIN).
-        @PreAuthorize("hasAnyRole('USER', 'SUPERVISOR', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        // Kept aligned with the create endpoint's role set (USER/SUPERVISOR/DEPTHEAD); creator-only is
+        // enforced in the service (nobody submits someone else's note, ADMIN included).
+        @PreAuthorize("hasAnyRole('USER', 'SUPERVISOR', 'DEPTHEAD')")
         public ResponseEntity<Map<String, Object>> submitForApproval(
                         @PathVariable Integer id,
                         Authentication authentication) {
@@ -168,9 +170,9 @@ public class IssueNoteController {
          * Changes status from 2 (Pending RM Approval) to 3 (RM Approved)
          */
         @PostMapping("/{id}/rm-approve")
-        // Workflow ACTION (2026-07-27): RM approval requires the actual RM role (SUPERVISOR/DEPTHEAD);
-        // ADMIN/SUPERADMIN removed — a global admin who is not an RM can no longer RM-approve.
-        @PreAuthorize("hasAnyRole('SUPERVISOR', 'DEPTHEAD')")
+        // Package B: RM = the raiser's own manager holding SUPERVISOR (the guard enforces WHO). The HOD
+        // role alone grants nothing at the RM stage; ADMIN / SUPERADMIN never approve.
+        @PreAuthorize("hasRole('SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> rmApproveIssueNote(
                         @PathVariable Integer id,
                         @Valid @RequestBody ApproveIssueNoteRequest request,
@@ -196,8 +198,8 @@ public class IssueNoteController {
          * Changes status from 2 (Pending RM Approval) to 5 (Rejected by RM)
          */
         @PostMapping("/{id}/rm-reject")
-        // Workflow ACTION (2026-07-27): requires the actual RM role; ADMIN/SUPERADMIN removed.
-        @PreAuthorize("hasAnyRole('SUPERVISOR', 'DEPTHEAD')")
+        // Package B: RM = the raiser's own manager holding SUPERVISOR (the guard enforces WHO).
+        @PreAuthorize("hasRole('SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> rmRejectIssueNote(
                         @PathVariable Integer id,
                         @Valid @RequestBody RejectIssueNoteRequest request,
@@ -257,7 +259,8 @@ public class IssueNoteController {
          * Updates inventory balances
          */
         @PostMapping("/{id}/issue")
-        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
+        // Package B: Stores users only; ADMIN / SUPERADMIN never issue. The guard also forbids the raiser.
+        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT')")
         public ResponseEntity<Map<String, Object>> issueGoods(
                         @PathVariable Integer id,
                         @Valid @RequestBody IssueGoodsRequest request,
@@ -283,7 +286,8 @@ public class IssueNoteController {
          * Changes status from 7 (Pending Store Issue) to 9 (Rejected by Stores)
          */
         @PostMapping("/{id}/reject-stores")
-        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
+        // Package B: Stores users only; ADMIN / SUPERADMIN never reject. The guard also forbids the raiser.
+        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT')")
         public ResponseEntity<Map<String, Object>> rejectByStores(
                         @PathVariable Integer id,
                         @Valid @RequestBody RejectIssueNoteRequest request,
@@ -309,7 +313,8 @@ public class IssueNoteController {
          * Only allowed for status 1 (Created) or 2 (Pending Approval)
          */
         @PostMapping("/{id}/cancel")
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN', 'SUPERVISOR')")
+        // Package B: creator-only (enforced in the service); ADMIN / SUPERADMIN removed.
+        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> cancelIssueNote(
                         @PathVariable Integer id,
                         Authentication authentication) {
@@ -350,12 +355,16 @@ public class IssueNoteController {
          * Status = 2 (Pending RM Approval)
          */
         @GetMapping("/pending-rm-approval")
-        @PreAuthorize("hasAnyRole('SUPERVISOR', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        // Package B: the RM queue is the caller's OWN direct reports only (never company-wide).
+        @PreAuthorize("hasRole('SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> getPendingRmApproval(
                         @RequestParam(defaultValue = "0") int page,
-                        @RequestParam(defaultValue = "10") int size) {
+                        @RequestParam(defaultValue = "10") int size,
+                        Authentication authentication) {
 
-                Page<IssueNoteSummaryResponse> issueNotePage = issueNoteService.getPendingRmApproval(page, size);
+                UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
+                Page<IssueNoteSummaryResponse> issueNotePage = issueNoteService.getPendingRmApproval(
+                                page, size, principal.employeeNumber());
 
                 Map<String, Object> response = new HashMap<>();
                 response.put("content", issueNotePage.getContent());
@@ -371,12 +380,16 @@ public class IssueNoteController {
          * Status = 4 (Approved) or 7 (Pending Store Issue)
          */
         @GetMapping("/pending-issue")
-        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'ADMIN', 'SUPERADMIN')")
+        // Package B: Stores users only; ADMIN / SUPERADMIN see no approval queue.
+        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT')")
         public ResponseEntity<Map<String, Object>> getPendingIssue(
                         @RequestParam(defaultValue = "0") int page,
-                        @RequestParam(defaultValue = "10") int size) {
+                        @RequestParam(defaultValue = "10") int size,
+                        Authentication authentication) {
 
-                Page<IssueNoteSummaryResponse> issueNotePage = issueNoteService.getPendingIssue(page, size);
+                UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
+                Page<IssueNoteSummaryResponse> issueNotePage = issueNoteService.getPendingIssue(
+                                page, size, principal.employeeNumber());
 
                 Map<String, Object> response = new HashMap<>();
                 response.put("content", issueNotePage.getContent());
@@ -524,11 +537,12 @@ public class IssueNoteController {
 
         /**
          * B.2 FIX: Return issued materials back to stores
-         * Reverses inventory transaction
-         * Changes status from 8 (Issued) to 10 (Returned)
+         * Records the return (status 8 -> 10). Does NOT change stock: stock changes only via the SAP import.
          */
         @PostMapping("/{id}/return")
-        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'ADMIN', 'SUPERADMIN')")
+        // Package B: Stores users only (ISSUECONFIRM / PROCUREMENT, as for issue and reject-stores); ADMIN /
+        // SUPERADMIN removed.
+        @PreAuthorize("hasAnyRole('ISSUECONFIRM', 'PROCUREMENT')")
         public ResponseEntity<Map<String, Object>> returnMaterials(
                         @PathVariable Integer id,
                         @Valid @RequestBody ReturnIssueNoteRequest request,

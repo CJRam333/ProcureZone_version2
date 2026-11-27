@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Summary DTO for Issue Note list view
  *
- * <p>{@code items} carries a COMPACT per-line summary (material code/name, UOM, quantity) so the
+ * <p>{@code items} carries a COMPACT per-line summary (material name/description, company, quantity) so the
  * list page can show an Items hover-preview without a second per-row detail fetch.
  *
  * @author NSL India
@@ -39,7 +39,6 @@ public record IssueNoteSummaryResponse(
             String materialName,
             String materialDescription,
             String companies,
-            String uomCode,
             BigDecimal quantity) {
     }
 }

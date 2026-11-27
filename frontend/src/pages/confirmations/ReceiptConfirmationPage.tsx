@@ -21,7 +21,6 @@ interface ReceiptConfirmItem {
   materialDescription: string;
   issuedQty: number;
   receivedQty?: number;
-  uomCode: string;
   status: 'PENDING_RECEIPT' | 'RECEIVED' | 'PARTIAL_RECEIPT' | 'DISCREPANCY';
 }
 
@@ -128,7 +127,7 @@ const ReceiptConfirmationPage: React.FC = () => {
     {
       key: 'issuedQty',
       label: 'Issued Qty',
-      render: (row: ReceiptConfirmItem) => `${row.issuedQty} ${row.uomCode}`,
+      render: (row: ReceiptConfirmItem) => `${row.issuedQty}`,
     },
     {
       key: 'issuedDate',
@@ -303,7 +302,7 @@ const ReceiptConfirmationPage: React.FC = () => {
                   </tr>
                   <tr>
                     <th>Issued Quantity</th>
-                    <td>{selectedItem.issuedQty} {selectedItem.uomCode}</td>
+                    <td>{selectedItem.issuedQty}</td>
                   </tr>
                   <tr>
                     <th>Issued By</th>

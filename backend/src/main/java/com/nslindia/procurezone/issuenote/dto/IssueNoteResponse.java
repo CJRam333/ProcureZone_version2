@@ -47,9 +47,26 @@ public record IssueNoteResponse(
         LocalDateTime lastModifiedDate,
         Integer lastModifiedBy,
         List<IssueNoteDetailResponse> details,
-        BigDecimal totalAmount) {
+        BigDecimal totalAmount,
+        /** Derived approval stage: DRAFT, RM, STORES, ISSUED, TERMINAL or UNKNOWN (server-side truth). */
+        String workflowStage,
+        /** True only when THE CALLER may RM-approve / RM-reject this note right now (GET by id only). */
+        boolean canApprove,
+        /** True only when THE CALLER may issue / stores-reject this note right now (GET by id only). */
+        boolean canIssue) {
+
+    /** Copy carrying the caller-specific action flags (computed by the central issue-note guard). */
+    public IssueNoteResponse withActions(boolean canApprove, boolean canIssue) {
+        return new IssueNoteResponse(id, issueNoteNumber, issueDate, companyId, companyName, departmentId,
+                departmentName, sectionId, sectionName, plantId, plantName, issuedTo, purpose, comments,
+                createdBy, employeeNumber, employeeName, approvedBy, approvedByDate, storesBy, storesByDate,
+                issuedByName, rmApprovedBy, rmApprovedByName, rmApprovedByDate, status, statusDescription,
+                displayStatus, approvedStatus, storesByStatus, lastModifiedDate, lastModifiedBy, details,
+                totalAmount, workflowStage, canApprove, canIssue);
+    }
+
     /**
-     * Detail line item response — enriched with material/UOM codes.
+     * Detail line item response — enriched with material codes/names (no UOM: Package B removed it).
      */
     public record IssueNoteDetailResponse(
             Integer id,
@@ -59,8 +76,6 @@ public record IssueNoteResponse(
             // Material's description (tbl_material_master.material_desc) — the value the Items-card
             // "Description" column shows, distinct from materialCode and materialName.
             String materialDescription,
-            Integer unitOfMeasureId,
-            String uomCode,
             BigDecimal quantity,
             BigDecimal rmQuantity,
             BigDecimal currentEffectiveQuantity,

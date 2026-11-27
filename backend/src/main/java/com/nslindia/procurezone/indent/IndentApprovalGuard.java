@@ -209,9 +209,10 @@ public class IndentApprovalGuard {
 
     /**
      * The one active manager of {@code employeeNumber}. Fails loudly (never works around) when the
-     * reporting rule "one manager, never yourself" is violated.
+     * reporting rule "one manager, never yourself" is violated. Public so the issue-note guard
+     * (Package B) applies the SAME reporting-line rule and the SAME data-error messages.
      */
-    private Integer soleActiveManager(Integer employeeNumber, String who) {
+    public Integer soleActiveManager(Integer employeeNumber, String who) {
         List<EmployeeReporting> rows = reportingRepository.findActiveSupervisorRows(employeeNumber);
         if (rows.isEmpty()) {
             throw new IllegalStateException(

@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { FaPlus, FaTrash, FaSave, FaPaperPlane, FaArrowLeft, FaSearch } from 'react-icons/fa';
 import { PageHeader, LoadingSpinner } from '../../components/common';
-import { issueNotesApi, materialsApi, uomApi, getErrorMessage } from '../../api';
+import { issueNotesApi, materialsApi, getErrorMessage } from '../../api';
 import type { MaterialDropdownItem } from '../../api/materials';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -27,8 +27,6 @@ const issueNoteLineItemSchema = z.object({
   materialId: z.number().min(1, 'Material is required'),
   materialCode: z.string().optional(),
   materialDescription: z.string().optional(),
-  uomCode: z.string().optional(),
-  unitOfMeasureId: z.number().min(1, 'UOM is required'),
   quantity: z.number().min(0.01, 'Quantity must be greater than 0').max(99999, 'Quantity cannot exceed 99999'),
   purpose: z.string().optional(),
 });
@@ -88,7 +86,7 @@ const IssueNoteFormPage: React.FC = () => {
       plantId: 0,
       purpose: '',
       comments: '',
-      lineItems: [{ materialId: 0, materialCode: '', materialDescription: '', uomCode: '', unitOfMeasureId: 0, quantity: 1, purpose: '' }],
+      lineItems: [{ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' }],
     },
   });
 
@@ -131,12 +129,7 @@ const IssueNoteFormPage: React.FC = () => {
   const watchLineItems = watch('lineItems');
 
   // company/department/plant/section are captured server-side from the employee record now —
-  // no dropdowns on this form, so the related master-data queries were removed. Only UOM
-  // (used by line items) remains.
-  const { data: uomData } = useQuery({
-    queryKey: ['uom'],
-    queryFn: () => uomApi.getAll(0, 100),
-  });
+  // no dropdowns on this form. The unit of measure is no longer collected at all (Package B).
 
   // Fetch existing issue note for edit mode
   const { data: existingIssueNote, isLoading: loadingIssueNote } = useQuery({
@@ -179,11 +172,9 @@ const IssueNoteFormPage: React.FC = () => {
           materialId: item.materialId,
           materialCode: '', // Will need to fetch material details separately
           materialDescription: '',
-          uomCode: '',
-          unitOfMeasureId: item.unitOfMeasureId,
           quantity: Number(item.quantity) || 1,
           purpose: item.purpose || '',
-        })) || [{ materialId: 0, materialCode: '', materialDescription: '', uomCode: '', unitOfMeasureId: 0, quantity: 1, purpose: '' }],
+        })) || [{ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' }],
       });
       // Repopulate the per-line company map from the captured companyId so editing a draft doesn't
       // drop the selected company (the update path rebuilds details from the submitted payload).
@@ -257,7 +248,6 @@ const IssueNoteFormPage: React.FC = () => {
         materialId: item.materialId,
         // the specific company selected with this material in the dropdown (captured in itemCompanyMap)
         companyId: itemCompanyMap[index]?.companyId ?? undefined,
-        unitOfMeasureId: item.unitOfMeasureId,
         quantity: item.quantity,
         quantityStores: stockByIndex[index] ?? undefined,
       })),
@@ -288,7 +278,6 @@ const IssueNoteFormPage: React.FC = () => {
           materialId: item.materialId,
           // the specific company selected with this material in the dropdown (captured in itemCompanyMap)
           companyId: itemCompanyMap[index]?.companyId ?? undefined,
-          unitOfMeasureId: item.unitOfMeasureId,
           quantity: item.quantity,
           purpose: item.purpose,
           quantityStores: stockByIndex[index] ?? undefined,
@@ -376,7 +365,7 @@ const IssueNoteFormPage: React.FC = () => {
               variant="primary"
               size="sm"
               onClick={() =>
-                append({ materialId: 0, materialCode: '', materialDescription: '', uomCode: '', unitOfMeasureId: 0, quantity: 1, purpose: '' })
+                append({ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' })
               }
             >
               <FaPlus className="me-1" /> Add Item
@@ -389,7 +378,6 @@ const IssueNoteFormPage: React.FC = () => {
                   <tr>
                     <th style={{ width: '50px' }}>#</th>
                     <th style={{ minWidth: '300px' }}>Material</th>
-                    <th style={{ width: '120px' }}>UOM</th>
                     <th style={{ width: '120px' }}>Quantity</th>
                     <th style={{ width: '60px' }}></th>
                   </tr>
@@ -428,8 +416,6 @@ const IssueNoteFormPage: React.FC = () => {
                                   setValue(`lineItems.${index}.materialId`, 0);
                                   setValue(`lineItems.${index}.materialCode`, '');
                                   setValue(`lineItems.${index}.materialDescription`, '');
-                                  setValue(`lineItems.${index}.uomCode`, '');
-                                  setValue(`lineItems.${index}.unitOfMeasureId`, 0);
                                 }}
                               >
                                 Change
@@ -535,29 +521,6 @@ const IssueNoteFormPage: React.FC = () => {
                         {errors.lineItems?.[index]?.materialId && (
                           <div className="text-danger small mt-1">
                             {errors.lineItems[index].materialId?.message}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <Form.Select
-                          size="sm"
-                          {...register(`lineItems.${index}.unitOfMeasureId`, { valueAsNumber: true })}
-                          isInvalid={!!errors.lineItems?.[index]?.unitOfMeasureId}
-                          onChange={(e) => {
-                            const uomId = Number(e.target.value);
-                            setValue(`lineItems.${index}.unitOfMeasureId`, uomId, { shouldDirty: true });
-                            const selectedUom = uomData?.content?.find((u) => u.id === uomId);
-                            setValue(`lineItems.${index}.uomCode`, selectedUom?.code || '', { shouldDirty: true });
-                          }}
-                        >
-                          <option value={0}>Select</option>
-                          {uomData?.content?.map((uom) => (
-                            <option key={uom.id} value={uom.id}>{uom.code}</option>
-                          ))}
-                        </Form.Select>
-                        {errors.lineItems?.[index]?.unitOfMeasureId && (
-                          <div className="text-danger small mt-1">
-                            UOM is required
                           </div>
                         )}
                       </td>

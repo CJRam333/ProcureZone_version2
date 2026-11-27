@@ -46,7 +46,7 @@ const IssueNoteDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { hasAnyRole } = useAuth();
+  const { user } = useAuth();
 
   const [showApproveModal, setShowApproveModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -184,15 +184,16 @@ const IssueNoteDetailPage: React.FC = () => {
   // so the two-column check hides Edit/Submit on legacy rows already in the workflow.
   const isTrueDraft = issueNote.status === 1 && approvedStatusId === 1 && storesByStatusId === 1;
 
-  const canEdit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'ISSUECONFIRM', 'SUPERVISOR']);
-  const canSubmit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'ISSUECONFIRM', 'SUPERVISOR']);
-  // RM stage: submitted (status=2) and RM decision still pending
-  const canRmAct = issueNote.status === 2 && approvedStatusId === 1
-    && hasAnyRole(['DEPTHEAD', 'SUPERVISOR']);
-  // Stores stage: RM approved, stores action pending. PROCUREMENT fills the stores role in this
-  // deployment, so it must see the Goods Issued / Reject (Stores) buttons alongside ISSUECONFIRM.
-  const canIssue = approvedStatusId === 3 && storesByStatusId === 1
-    && hasAnyRole(['SUPERADMIN', 'ADMIN', 'ISSUECONFIRM', 'PROCUREMENT']);
+  // Edit / Submit: the CREATOR only, on a true draft (the server enforces creator-only submit; ADMIN
+  // confers nothing). A Supervisor's or HOD's own note is never a draft - it goes straight to Stores.
+  const isCreator = user?.employeeNumber != null && issueNote.createdBy === user.employeeNumber;
+  const canEdit = isTrueDraft && isCreator;
+  const canSubmit = isTrueDraft && isCreator;
+  // RM stage / Stores stage: the SERVER decides, with the same guard that enforces the action
+  // (the raiser's own RM at the RM stage; a Stores user, never the raiser, at the Stores stage).
+  // hasAnyRole() is true for every ADMIN, which is why admins used to see buttons that then failed.
+  const canRmAct = issueNote.canApprove === true;
+  const canIssue = issueNote.canIssue === true;
 
   const details = issueNote.details ?? [];
 
@@ -306,7 +307,6 @@ const IssueNoteDetailPage: React.FC = () => {
                           <th rowSpan={2}>Material Code</th>
                           <th rowSpan={2}>Description</th>
                           <th rowSpan={2}>Company</th>
-                          <th rowSpan={2}>UOM</th>
                           <th rowSpan={2} className="text-end">Balance in Stores</th>
                           <th className="text-center" colSpan={2}>Quantity</th>
                         </tr>
@@ -360,7 +360,6 @@ const IssueNoteDetailPage: React.FC = () => {
                                 <td><code>{item.materialCode || 'N/A'}</code></td>
                                 <td>{item.materialDescription || item.materialName || 'N/A'}</td>
                                 <td>{item.companies || '—'}</td>
-                                <td><Badge bg="secondary">{item.uomCode || 'N/A'}</Badge></td>
                                 <td className="text-end">{item.storesBalance ?? '—'}</td>
                                 {/* Requested — the requester's original, always read-only */}
                                 <td className="text-end">{qty}</td>
@@ -619,7 +618,7 @@ const IssueNoteDetailPage: React.FC = () => {
             <ul className="mb-0 mt-2">
               {details.map((item) => (
                 <li key={item.id}>
-                  {item.materialCode || `Material #${item.materialId}`}: {item.quantity} {item.uomCode || ''}
+                  {item.materialCode || `Material #${item.materialId}`}: {item.quantity}
                 </li>
               ))}
             </ul>

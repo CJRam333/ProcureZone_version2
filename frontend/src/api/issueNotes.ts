@@ -40,6 +40,12 @@ export interface IssueNote {
     details: IssueNoteDetail[];
     totalAmount: number;
     items?: IssueNoteItemSummary[]; // compact per-line summary for the list-page Items hover-preview
+    // Server-derived approval state (Package B). workflowStage: DRAFT, RM, STORES, ISSUED, TERMINAL or
+    // UNKNOWN. canApprove (RM approve/reject) and canIssue (Stores issue/reject) are computed for the
+    // SIGNED-IN user by the same guard that enforces the action; only GET /issue-notes/{id} fills them.
+    workflowStage?: 'DRAFT' | 'RM' | 'STORES' | 'ISSUED' | 'TERMINAL' | 'UNKNOWN';
+    canApprove?: boolean;
+    canIssue?: boolean;
 }
 
 // Compact line-item summary returned by the issue-note LIST endpoint
@@ -48,7 +54,6 @@ export interface IssueNoteItemSummary {
     materialName?: string;
     materialDescription?: string;
     companies?: string; // the specific company selected at creation (falls back to all companies for legacy rows)
-    uomCode?: string;
     quantity?: number;
 }
 
@@ -61,15 +66,13 @@ export interface QuantityEdit {
     editedAt?: string;
 }
 
-// Response matching backend IssueNoteDetailResponse — enriched with material/UOM codes
+// Response matching backend IssueNoteDetailResponse — enriched with material codes/names (no UOM)
 export interface IssueNoteDetail {
     id: number;
     materialId: number;
     materialCode?: string;
     materialName?: string;
     materialDescription?: string; // material_desc — shown in the Items-card "Description" column
-    unitOfMeasureId: number;
-    uomCode?: string;
     quantity: number;                  // requester's ORIGINAL quantity (never overwritten)
     rmQuantity?: number;               // RM adjustment (null until RM edits)
     currentEffectiveQuantity?: number; // rmQuantity ?? quantity (server-computed)
@@ -104,8 +107,6 @@ export interface IssueNoteItem {
     materialId: number;
     materialCode: string;
     materialDescription: string;
-    uomId: number;
-    uomCode: string;
     requestedQuantity: number;
     approvedQuantity?: number;
     issuedQuantity?: number;
@@ -129,7 +130,6 @@ export interface IssueNoteCreateRequest {
 export interface IssueNoteLineItemCreateRequest {
     materialId: number;
     companyId?: number; // the specific company selected with this material in the dropdown
-    unitOfMeasureId: number;
     quantity: number;
     rate?: number;
     purpose?: string;

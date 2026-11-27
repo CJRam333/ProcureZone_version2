@@ -77,10 +77,12 @@ public interface IssueNoteRepository extends JpaRepository<IssueNote, Integer> {
         Page<IssueNote> findByCreatedBy(@Param("empId") Integer empId, Pageable pageable);
 
         /**
-         * Find pending RM approval issue notes (status = 2)
+         * RM queue (Package B): submitted (status 2) and pending RM (approvedStatus 1), raised by one of
+         * the given employees (the caller's DIRECT reports). There is no company-wide variant any more.
          */
-        @Query("SELECT i FROM IssueNote i WHERE i.status = 2")
-        Page<IssueNote> findPendingRmApproval(Pageable pageable);
+        @Query("SELECT i FROM IssueNote i WHERE i.status = 2 AND i.approvedStatus = 1 AND i.createdBy IN :creators")
+        Page<IssueNote> findPendingRmApprovalForCreators(@Param("creators") java.util.List<Integer> creators,
+                        Pageable pageable);
 
         /**
          * Find pending manager approval issue notes (status = 3)
@@ -89,10 +91,13 @@ public interface IssueNoteRepository extends JpaRepository<IssueNote, Integer> {
         Page<IssueNote> findPendingApproval(Pageable pageable);
 
         /**
-         * Find pending issue (status = 3 RM Approved — goes directly to stores, no Manager stage)
+         * Stores queue (Package B): status 3 (RM approved, or raised directly by a Supervisor / HOD),
+         * approvedStatus 3, stores not yet acted (storesByStatus 1 or null), excluding notes raised by
+         * the caller (nobody issues their own note).
          */
-        @Query("SELECT i FROM IssueNote i WHERE i.status = 3")
-        Page<IssueNote> findPendingIssue(Pageable pageable);
+        @Query("SELECT i FROM IssueNote i WHERE i.status = 3 AND i.approvedStatus = 3 "
+                        + "AND (i.storesByStatus IS NULL OR i.storesByStatus = 1) AND i.createdBy <> :actor")
+        Page<IssueNote> findPendingIssue(@Param("actor") Integer actor, Pageable pageable);
 
         /**
          * Find by date range
