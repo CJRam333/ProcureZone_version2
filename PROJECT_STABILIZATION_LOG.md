@@ -3638,3 +3638,48 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
   as "RM Approved"); `l2Reject` writes `finalStatus=4`; `hold` / `resume` are not chain-scoped (any DEPTHEAD / PROCUREMENT);
   Plant Manager can still raise indents and sees the department-scoped list (Package C); roles come from the JWT, so a
   revoked role applies at the next sign-in.
+
+## 2026-11-27 — Package B: issue note (User -> RM -> Stores), UOM removed, Admin removed (committed locally on branch `package-b`, NOT pushed, NOT deployed)
+- **Commit:** `5000346` on branch `package-b`, created from `187c82e` (the pushed tip of `auth/employee-only-login`). Not merged, not pushed.
+- **Decisions applied (product owner):** a Supervisor's own issue note and an HOD's own issue note go straight to Stores
+  (no approval); a normal user's note goes to their own RM only, never the HOD; Admin never approves, rejects or raises;
+  nobody approves their own note; bad data fails loudly. UOM removal = Option B (stop collecting and storing UOM, DB column stays
+  nullable, no migration, no UOM guessed from indents, none added to the material master).
+- **Why Option B:** `tbl_material_master` has no UOM column, `tbl_inventory_balance` is empty, indent UOM is not unique per
+  material (44 of 265 materials appear with more than one), and 5,294 of 5,338 existing issue-note lines (99%) already have a
+  NULL UOM. So there was nothing to derive it from.
+- **What changed:** one `IssueNoteApprovalGuard` (stage derived from status / approvedStatus / storesByStatus; reuses Package A's
+  `soleActiveManager`, now public) called by submit, rm-approve, rm-reject, issue, reject-stores, return and cancel. RM stage =
+  the raiser's single active manager holding SUPERVISOR; Stores stage = ISSUECONFIRM or PROCUREMENT, never the raiser.
+  `createIssueNote` routes Supervisor / HOD raisers to Stores (status 3, approved 3). `submit` and `cancel` are creator-only;
+  `submit` fails with "Reporting-data error" if the raiser has no / two / a self-referencing manager. `/pending-rm-approval`
+  is the caller's own direct reports only and needs SUPERVISOR; `/pending-issue` is Stores users only and excludes the caller's own
+  notes (no company-wide lists). `GET /issue-notes/{id}` returns `workflowStage`, `canApprove`, `canIssue` for the caller and the
+  detail page uses them. ADMIN / SUPERADMIN removed from create, submit, issue, reject-stores, return, cancel and both queues.
+  The dead manager-stage `approve` / `rejectByManager` service methods were deleted (their endpoints already returned 410).
+  The approvals list page now calls `rm-approve` / `rm-reject` (it called the 410 endpoints) and shows buttons only to the real roles.
+- **UOM:** removed from the form, zod schema, create request, detail and summary responses, detail page, print and both
+  confirmation pages; `IssueNoteDetails.unitOfMeasureId` is now nullable (matches the DB). `ItemsPreview` and the indent UOM untouched.
+- **Stock change (flagged):** `returnIssuedMaterials` no longer calls `inventoryService.addStock(...)` (stock changes only through the
+  SAP CSV import). Status, comments and audit of the return are unchanged. `IssueNoteService` no longer depends on `InventoryService`.
+- **Verification (Rule 7):** `mvn compile`, `tsc -b`, `vite build` pass. `mvn test`: 89 tests, 1 failure (`AuthControllerIntegrationTest`,
+  login 401, pre-existing); 33 new tests pass (12 guard, 21 service); a mutation that disables the self-action rule and the RM
+  manager match makes 4 guard tests fail (plus service tests). ESLint on the six changed issue-note frontend files: no new errors.
+  End-to-end on a throw-away copy of the local DB with the real jar: 97 of 97 checks pass (normal user to RM to Stores,
+  Supervisor and HOD bypass, admin refused everywhere, RM+ADMIN scoped to own team, stage isolation, rejects, cancel, no / two /
+  self-reporting managers fail loudly, no UOM stored even when a legacy client sends one, stock tables unchanged by issue + return).
+  Scratch DB dropped; `seeds_indent` unchanged (row counts and table checksums identical).
+- **Mail:** a Supervisor's / HOD's own note now sends `ISSUE_NOTE_CREATED` to Stores (Procurement holders), CC the creator, instead of
+  to the creator's manager (that mail told the wrong person "pending your approval"). Normal-user mail is unchanged (RM on create,
+  Stores on RM approval, creator on issue / reject). Recipient counts are the same; template wording for the Stores case should be checked.
+- **Finding — Stores role name:** `tbl_roles_master` role 12 is spelled `IissueConfirm` (19 active holders in the UAT snapshot) and
+  `RoleNormalizer` maps only `IssueConfirm`, so it normalizes to `IISSUECONFIRM` and `hasRole('ISSUECONFIRM')` matches nobody. Stores
+  works through PROCUREMENT (6 holders). Return therefore allows ISSUECONFIRM or PROCUREMENT, like issue and reject-stores. Not fixed here
+  (the normalizer is shared auth code; also affects GRN / dashboard role checks). Needs a data or normalizer fix.
+- **Before deploy (UAT):** run `docs/investigation/PACKAGE_B_UAT_READONLY_CHECKS.sql` (read-only, B1-B8: in-flight notes with no / two
+  managers, RM without Supervisor role, Supervisor/HOD notes still at the RM stage, legacy stuck states 4 / 6 / 7, Stores role holders,
+  Admin-only raisers, legacy self-approved rows, UOM coverage).
+- **Known, not fixed here:** the issue-note LIST scope still lets an HOD / Plant Manager see their department's notes (view only);
+  `issueNotesApi.update` / `delete` call endpoints that do not exist; the dashboard pending-issue-note counts use their own queries;
+  the unused legacy `dto/issuenote/*` classes still carry `unitOfMeasureId`; legacy rows left at the RM stage by a Supervisor or HOD
+  keep waiting for their manager (not moved); roles come from the JWT, so changes apply at the next sign-in.
