@@ -1560,8 +1560,11 @@ public class IndentService {
                         variables.put("reason", remarks != null ? remarks : "No reason provided");
                         variables.put("department",
                                         indent.getDepartment() != null ? indent.getDepartment().getName() : "N/A");
+                        // CC the raiser's RM so the RM knows the HOD rejected their approved indent. Never CC the
+                        // rejector: for a Supervisor-raised indent the raiser's manager IS the HOD who rejected.
                         java.util.List<String> cc = workflowRecipientResolver
                                         .reportingManagerEmail(indentCreator.getEmpNumber())
+                                        .filter(e -> rejector.getEmail() == null || !e.equalsIgnoreCase(rejector.getEmail()))
                                         .map(java.util.List::of).orElse(null);
                         emailService.sendEmailFromTemplate("INDENT_L2_REJECTED", variables, indentCreator.getEmail(), cc,
                                         "INDENT", String.valueOf(indent.getId()));
