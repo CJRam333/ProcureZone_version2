@@ -1119,7 +1119,17 @@ public class IssueNoteService {
                                     issueNote.getIssueNoteNumber());
                             return;
                         }
-                        emailService.sendEmailFromTemplate(templateCode, vars, storesEmails,
+                        // Package C item 10: ISSUE_NOTE_CREATED says "submitted for RM approval / requires your
+                        // approval", which is wrong for Stores. This case has its own template, with real names
+                        // (the shared vars carry only "User #id" / "Dept #id").
+                        java.util.Map<String, Object> storesVars = new HashMap<>(vars);
+                        storesVars.put("raisedBy", creator.getEmpName() != null ? creator.getEmpName()
+                                : "Employee " + creator.getEmpNumber());
+                        String deptName = issueNote.getDepartmentId() != null
+                                ? departmentRepository.findById(issueNote.getDepartmentId())
+                                        .map(d -> d.getName()).orElse(null) : null;
+                        storesVars.put("department", deptName != null ? deptName : "N/A");
+                        emailService.sendEmailFromTemplate("ISSUE_NOTE_AUTO_TO_STORES", storesVars, storesEmails,
                                 java.util.List.of(creator.getEmail()), null, "ISSUE_NOTE", String.valueOf(issueNote.getId()));
                         return;
                     }
