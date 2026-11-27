@@ -551,7 +551,9 @@ public class IndentController {
      * Transitions any approved status → Status 7 (On Hold)
      */
     @PostMapping("/{id}/hold")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT')")
+    // Package C: GHOSTED. No UI caller exists; hold / resume were chain-free (any DEPTHEAD or PROCUREMENT could
+    // hold or resume ANY indent) and a held indent has no approval stage. Service code is kept; answers 403.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<IndentResponse> holdIndent(
             @PathVariable Integer id,
             @RequestParam String remarks,
@@ -589,7 +591,9 @@ public class IndentController {
      * Transitions from Status 7 (On Hold) → Previous status or Status 3
      */
     @PostMapping("/{id}/resume")
-    @PreAuthorize("hasRole('DEPTHEAD') or hasRole('PROCUREMENT')")
+    // Package C: GHOSTED. No UI caller exists; hold / resume were chain-free (any DEPTHEAD or PROCUREMENT could
+    // hold or resume ANY indent) and a held indent has no approval stage. Service code is kept; answers 403.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<IndentResponse> resumeIndent(
             @PathVariable Integer id,
             @RequestParam(required = false) String remarks,

@@ -110,6 +110,15 @@ class GhostingAndStockLockTest {
     }
 
     @Test
+    void indentHoldAndResumeAreGhosted() throws Exception {
+        Class<?> c = Class.forName("com.nslindia.procurezone.indent.IndentController");
+        assertEquals("denyAll()", pre(method(c, "holdIndent")));
+        assertEquals("denyAll()", pre(method(c, "resumeIndent")));
+        // complete is deliberately NOT changed in this package
+        assertFalse("denyAll()".equals(pre(method(c, "completeIndent"))));
+    }
+
+    @Test
     void stockWritesThroughPlantMaterialsAreLocked() throws Exception {
         Class<?> c = Class.forName("com.nslindia.procurezone.mapping.CompanyPlantMaterialController");
         for (String name : new String[] { "createMapping", "updateMapping", "deactivateMapping" }) {
