@@ -124,7 +124,7 @@ public class GrnQcController {
      * Get QC statistics for dashboard
      */
     @GetMapping("/statistics")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'QUALITYMANAGER', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'QUALITYMANAGER')")
     public ResponseEntity<Map<String, Long>> getQcStatistics() {
         log.info("Fetching QC statistics");
         Map<String, Long> stats = qcService.getQcStatistics();

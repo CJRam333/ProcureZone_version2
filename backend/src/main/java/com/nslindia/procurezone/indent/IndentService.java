@@ -422,7 +422,7 @@ public class IndentService {
                 // immediately visible in app.log (this is how we catch the real trigger if it recurs).
                 //   ADMIN / SUPERADMIN → global (unscoped, intended)
                 //   PROCUREMENT        → only indents that reached procurement stage (approvedStatus=3, finalStatus=4)
-                //   DEPTHEAD / PLANTMANAGER → own + 2 levels of reports
+                //   DEPTHEAD → own + 2 levels of reports (PLANTMANAGER is ghosted: no list scope of its own)
                 //   SUPERVISOR         → own + direct subordinates
                 //   USER               → own indents only
                 var auth = org.springframework.security.core.context.SecurityContextHolder
@@ -457,7 +457,7 @@ public class IndentService {
                                         .map(this::toIndentListResponse);
                 }
 
-                // Every remaining role (DEPTHEAD/PLANTMANAGER, SUPERVISOR, USER) is creator-scoped and
+                // Every remaining role (DEPTHEAD, SUPERVISOR, USER; PLANTMANAGER is ghosted) is creator-scoped and
                 // REQUIRES a resolvable employee number. Missing it → fail closed (empty), never unscoped.
                 if (cu.employeeNumber() == null) {
                         logger.error("filterIndents: could not resolve an employee number for a non-admin principal "
@@ -466,7 +466,7 @@ public class IndentService {
                 }
 
                 boolean isDeptScoped = roles.stream().anyMatch(r ->
-                        "DEPTHEAD".equals(r) || "PLANTMANAGER".equals(r));
+                        "DEPTHEAD".equals(r));
                 if (isDeptScoped) {
                         // 2-level hierarchy: own + direct reports + their direct reports
                         java.util.List<Integer> deptEmpNumbers = new java.util.ArrayList<>();

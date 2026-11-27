@@ -22,7 +22,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/employee-roles")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PLANTMANAGER')")
+@PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD')")
 public class EmployeeRoleController {
 
     private final EmployeeRoleService employeeRoleService;

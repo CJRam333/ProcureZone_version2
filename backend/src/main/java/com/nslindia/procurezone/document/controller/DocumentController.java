@@ -33,7 +33,7 @@ public class DocumentController {
      * GET /api/v1/documents/po/{id}/pdf
      */
     @GetMapping("/po/{id}/pdf")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT', 'PLANTMANAGER', 'DEPTHEAD')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT', 'DEPTHEAD')")
     public ResponseEntity<byte[]> generatePOPdf(@PathVariable Long id) {
         log.info("Request to generate PO PDF for ID: {}", id);
 
@@ -52,7 +52,7 @@ public class DocumentController {
      * GET /api/v1/documents/po/{id}/preview
      */
     @GetMapping("/po/{id}/preview")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT', 'PLANTMANAGER', 'DEPTHEAD', 'VIEWER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER')")
     public ResponseEntity<byte[]> previewPOPdf(@PathVariable Long id) {
         log.info("Request to preview PO PDF for ID: {}", id);
 
@@ -73,7 +73,7 @@ public class DocumentController {
      * GET /api/v1/documents/indent/{id}/pdf
      */
     @GetMapping("/indent/{id}/pdf")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'DEPTHEAD', 'PLANTMANAGER', 'USER', 'VIEWER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'DEPTHEAD', 'USER', 'VIEWER')")
     public ResponseEntity<byte[]> generateIndentPdf(@PathVariable Long id) {
         log.info("Request to generate Indent PDF for ID: {}", id);
 
@@ -92,7 +92,7 @@ public class DocumentController {
      * GET /api/v1/documents/indent/{id}/preview
      */
     @GetMapping("/indent/{id}/preview")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'DEPTHEAD', 'PLANTMANAGER', 'USER', 'VIEWER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'DEPTHEAD', 'USER', 'VIEWER')")
     public ResponseEntity<byte[]> previewIndentPdf(@PathVariable Long id) {
         log.info("Request to preview Indent PDF for ID: {}", id);
 

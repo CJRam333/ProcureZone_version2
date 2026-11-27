@@ -74,7 +74,7 @@ public class POController {
      * 'ADMIN', 'SUPERADMIN'
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
     public ResponseEntity<Map<String, Object>> getAllPOs(
             @RequestParam(required = false) Integer status,
             @RequestParam(required = false) String search,
@@ -106,7 +106,7 @@ public class POController {
      * Get PO details by ID
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
     public ResponseEntity<PurchaseOrderResponse> getPOById(
             @PathVariable Integer id,
             Authentication authentication) {
@@ -122,7 +122,7 @@ public class POController {
      * Get PO details by PO number
      */
     @GetMapping("/number/{poNumber}")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
     public ResponseEntity<PurchaseOrderResponse> getPOByNumber(
             @PathVariable String poNumber,
             Authentication authentication) {
@@ -171,7 +171,7 @@ public class POController {
      * Approve PO
      */
     @PostMapping("/{id}/approve")
-    @PreAuthorize("hasAnyRole('PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
     public ResponseEntity<PurchaseOrderResponse> approvePO(
             @PathVariable Integer id,
             Authentication authentication) {
@@ -220,7 +220,7 @@ public class POController {
      * Cancel PO
      */
     @PostMapping("/{id}/cancel")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<PurchaseOrderResponse> cancelPO(
             @PathVariable Integer id,
             @Valid @RequestBody CancelPORequest request,
@@ -253,7 +253,7 @@ public class POController {
      * Get POs by vendor
      */
     @GetMapping("/by-vendor/{vendorId}")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getPOsByVendor(
             @PathVariable Integer vendorId,
             @RequestParam(defaultValue = "0") int page,
@@ -284,7 +284,7 @@ public class POController {
      * Get POs by department
      */
     @GetMapping("/by-department/{departmentId}")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getPOsByDepartment(
             @PathVariable Integer departmentId,
             @RequestParam(defaultValue = "0") int page,
@@ -315,7 +315,7 @@ public class POController {
      * Get POs pending for approval
      */
     @GetMapping("/pending-approval")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getPendingForApproval(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -340,7 +340,7 @@ public class POController {
      * Get overdue POs
      */
     @GetMapping("/overdue")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getOverduePOs(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -365,7 +365,7 @@ public class POController {
      * Get PO dashboard statistics
      */
     @GetMapping("/dashboard/statistics")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getDashboardStatistics(Authentication authentication) {
         UserPrincipal user = (UserPrincipal) authentication.getPrincipal();
         log.info("User {} fetching PO dashboard statistics", user.username());
@@ -384,7 +384,7 @@ public class POController {
      * All amendments are tracked with full audit trail
      */
     @PostMapping("/{id}/amend")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<PurchaseOrderResponse> amendPO(
             @PathVariable Integer id,
             @Valid @RequestBody AmendPORequest request,
@@ -401,7 +401,7 @@ public class POController {
      * B.1 FIX: Get amendment history for a PO
      */
     @GetMapping("/{id}/amendments")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getAmendmentHistory(
             @PathVariable Integer id,
             Authentication authentication) {
@@ -425,7 +425,7 @@ public class POController {
      * Export the PO list as CSV or Excel, respecting the same filters and roles as GET /api/v1/pos.
      */
     @GetMapping("/export")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'PLANTMANAGER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'VIEWER', 'GOODSINCHARGE', 'GRNINCHARGE', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'USER')")
     public ResponseEntity<byte[]> exportPOs(
             @RequestParam(defaultValue = "csv") String format,
             @RequestParam(required = false) Integer status,

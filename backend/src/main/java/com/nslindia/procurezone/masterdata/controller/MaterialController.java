@@ -122,7 +122,7 @@ public class MaterialController {
      * @return the created material
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<MaterialResponse> createMaterial(
             @Valid @RequestBody CreateMaterialRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -140,7 +140,7 @@ public class MaterialController {
      * @return the updated material
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<MaterialResponse> updateMaterial(
             @PathVariable @Min(1) Integer id,
             @Valid @RequestBody UpdateMaterialRequest request,

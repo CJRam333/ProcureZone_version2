@@ -49,7 +49,7 @@ const IndentsListPage: React.FC = () => {
 
   const pageTitle = hasAnyRole(['ADMIN', 'SUPERADMIN', 'PROCUREMENT'])
     ? 'All Indents'
-    : hasAnyRole(['DEPTHEAD', 'PLANTMANAGER'])
+    : hasAnyRole(['DEPTHEAD'])
     ? 'Department Indents'
     : hasAnyRole(['SUPERVISOR'])
     ? 'My Team Indents'
@@ -196,7 +196,7 @@ const IndentsListPage: React.FC = () => {
             ((item as any).approvedStatusId ?? 1) === 1 &&
             ((item as any).finalStatusId ?? 1) === 1 &&
             ((item as any).procurementStatusId ?? 1) === 1 &&
-            hasAnyRole(['SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
+            hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
               <Button
                 variant="outline-secondary"
                 size="sm"
@@ -228,7 +228,7 @@ const IndentsListPage: React.FC = () => {
             {/* Export visible to every role that can view the list. No data leak: the backend
                 /indents/export routes through the role-scoped filterIndents (Pass 2 fix), so each
                 role's file contains only what that role can see (USER → own, SUPERVISOR → team, …). */}
-            {hasAnyRole(['SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
+            {hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
               <>
                 <Button variant="outline-success" size="sm" onClick={() => handleExport('excel')}>
                   <FaFileExport className="me-1" /> Excel
@@ -238,7 +238,7 @@ const IndentsListPage: React.FC = () => {
                 </Button>
               </>
             )}
-            {hasAnyRole(['SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
+            {hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PROCUREMENT', 'SUPERVISOR']) && (
               <Button variant="primary" onClick={() => navigate('/indents/new')}>
                 <FaPlus className="me-2" /> New Indent
               </Button>

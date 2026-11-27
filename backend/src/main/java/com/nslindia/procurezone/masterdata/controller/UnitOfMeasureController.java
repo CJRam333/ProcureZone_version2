@@ -112,7 +112,7 @@ public class UnitOfMeasureController {
      * @return the created unit of measure response
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<UnitOfMeasureResponse> createUnitOfMeasure(
             @Valid @RequestBody CreateUnitOfMeasureRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -130,7 +130,7 @@ public class UnitOfMeasureController {
      * @return the updated unit of measure response
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<UnitOfMeasureResponse> updateUnitOfMeasure(
             @PathVariable @Min(1) Integer id,
             @Valid @RequestBody UpdateUnitOfMeasureRequest request,

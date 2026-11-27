@@ -265,7 +265,7 @@ const IndentDetailPage: React.FC = () => {
     && approvedStatusId === 1 && finalStatusId === 1 && procurementStatusIdVal === 1;
 
   // Permissions — multi-stage approval
-  const canEdit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'PLANTMANAGER', 'SUPERVISOR']);
+  const canEdit = isTrueDraft && hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'DEPTHEAD', 'SUPERVISOR']);
   // Submit is creator-only (server enforces it too): the Supervisor / Dept-Head routing bypasses
   // attach to whoever submits, so nobody may submit someone else's draft.
   const canSubmit = isTrueDraft && user?.employeeNumber != null && indent.createdById === user.employeeNumber;

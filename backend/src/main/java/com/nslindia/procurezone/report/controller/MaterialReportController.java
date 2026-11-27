@@ -32,7 +32,7 @@ public class MaterialReportController {
      * GET /api/v1/reports/material-quantity
      */
     @GetMapping("/material-quantity")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN')")
     public ResponseEntity<byte[]> generateMaterialQuantityReport() {
         try {
             log.info("Generating material quantity report for all companies");
@@ -61,7 +61,7 @@ public class MaterialReportController {
      * GET /api/v1/reports/material-quantity/company/{companyCode}
      */
     @GetMapping("/material-quantity/company/{companyCode}")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN')")
     public ResponseEntity<byte[]> generateMaterialQuantityReportForCompany(
             @PathVariable String companyCode) {
         try {
@@ -95,7 +95,7 @@ public class MaterialReportController {
      * GET /api/v1/reports/low-stock-alert
      */
     @GetMapping("/low-stock-alert")
-    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('PROCUREMENT', 'SUPERADMIN')")
     public ResponseEntity<byte[]> generateLowStockAlertReport() {
         try {
             log.info("Generating low stock alert report");

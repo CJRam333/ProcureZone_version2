@@ -110,7 +110,7 @@ public class DepartmentController {
      * @return the created department
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<DepartmentResponse> createDepartment(
             @Valid @RequestBody CreateDepartmentRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -128,7 +128,7 @@ public class DepartmentController {
      * @return the updated department
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<DepartmentResponse> updateDepartment(
             @PathVariable @Min(1) Integer id,
             @Valid @RequestBody UpdateDepartmentRequest request,

@@ -50,7 +50,7 @@ public class GRNController {
      * GET /api/v1/grn?page=0&size=10&status=1&search=vendor
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'PLANTMANAGER', 'QUALITYMANAGER', 'USER')")
+    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'QUALITYMANAGER', 'USER')")
     public ResponseEntity<Map<String, Object>> getAllGRNs(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -74,7 +74,7 @@ public class GRNController {
      * GET /api/v1/grn/{id}
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'PLANTMANAGER', 'USER')")
+    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'USER')")
     public ResponseEntity<GRNResponse> getGRNById(@PathVariable Integer id) {
         log.info("Fetching GRN with ID: {}", id);
         GRNResponse response = grnService.getGRNById(id);
@@ -86,7 +86,7 @@ public class GRNController {
      * GET /api/v1/grn/number/{grnNumber}
      */
     @GetMapping("/number/{grnNumber}")
-    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD')")
     public ResponseEntity<GRNResponse> getGRNByNumber(@PathVariable String grnNumber) {
         log.info("Fetching GRN with number: {}", grnNumber);
         GRNResponse response = grnService.getGRNByNumber(grnNumber);
@@ -152,7 +152,7 @@ public class GRNController {
      * POST /api/v1/grn/{id}/approve
      */
     @PostMapping("/{id}/approve")
-    @PreAuthorize("hasAnyRole('PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<GRNResponse> approveGRN(
             @PathVariable Integer id,
             @Valid @RequestBody ApprovalRequest request,
@@ -170,7 +170,7 @@ public class GRNController {
      * POST /api/v1/grn/{id}/final-approve
      */
     @PostMapping("/{id}/final-approve")
-    @PreAuthorize("hasAnyRole('PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
     public ResponseEntity<GRNResponse> finalApproveGRN(
             @PathVariable Integer id,
             @Valid @RequestBody ApprovalRequest request,
@@ -206,7 +206,7 @@ public class GRNController {
      * POST /api/v1/grn/{id}/reject
      */
     @PostMapping("/{id}/reject")
-    @PreAuthorize("hasAnyRole('QUALITYMANAGER', 'PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('QUALITYMANAGER', 'ADMIN', 'SUPERADMIN')")
     public ResponseEntity<GRNResponse> rejectGRN(
             @PathVariable Integer id,
             @Valid @RequestBody RejectionRequest request,
@@ -246,7 +246,7 @@ public class GRNController {
      * GET /api/v1/grn/pending-approval
      */
     @GetMapping("/pending-approval")
-    @PreAuthorize("hasAnyRole('PLANTMANAGER', 'ADMIN', 'SUPERADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
     public ResponseEntity<Map<String, Object>> getPendingApproval(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
@@ -280,7 +280,7 @@ public class GRNController {
      * GET /api/v1/grn/export?format=csv|xlsx&status=...&search=...
      */
     @GetMapping("/export")
-    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'PLANTMANAGER', 'QUALITYMANAGER', 'USER')")
+    @PreAuthorize("hasAnyRole('GOODSINCHARGE', 'GRNINCHARGE', 'FLOORINCHARGE', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'QUALITYMANAGER', 'USER')")
     public ResponseEntity<byte[]> exportGRNs(
             @RequestParam(defaultValue = "csv") String format,
             @RequestParam(required = false) Integer status,

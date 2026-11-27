@@ -91,7 +91,7 @@ public class IssueNoteController {
          * issue_note_storesby_status). Returns a standard Spring Page so totalElements serialises correctly.
          */
         @GetMapping
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
         public ResponseEntity<Page<IssueNoteSummaryResponse>> getAllIssueNotes(
                         @RequestParam(defaultValue = "0") int page,
                         @RequestParam(defaultValue = "20") int size,
@@ -108,7 +108,7 @@ public class IssueNoteController {
          * Get issue note by ID
          */
         @GetMapping("/{id}")
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> getIssueNoteById(@PathVariable Integer id,
                         Authentication authentication) {
                 UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
@@ -125,7 +125,7 @@ public class IssueNoteController {
          * Get issue note by issue note number
          */
         @GetMapping("/by-number")
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> getIssueNoteByNumber(
                         @RequestParam String issueNoteNumber) {
 
@@ -225,7 +225,7 @@ public class IssueNoteController {
          * Legacy flow: Creator → RM → Stores. No Dept Head stage exists.
          */
         @PostMapping("/{id}/approve")
-        @PreAuthorize("hasAnyRole('PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        @PreAuthorize("hasAnyRole('DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
         public ResponseEntity<Map<String, Object>> approveIssueNote(
                         @PathVariable Integer id,
                         @Valid @RequestBody ApproveIssueNoteRequest request,
@@ -241,7 +241,7 @@ public class IssueNoteController {
          * DEPRECATED — Manager rejection stage removed to match legacy 3-stage flow.
          */
         @PostMapping("/{id}/reject")
-        @PreAuthorize("hasAnyRole('PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        @PreAuthorize("hasAnyRole('DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
         public ResponseEntity<Map<String, Object>> rejectByManager(
                         @PathVariable Integer id,
                         @Valid @RequestBody RejectIssueNoteRequest request,
@@ -314,7 +314,7 @@ public class IssueNoteController {
          */
         @PostMapping("/{id}/cancel")
         // Package B: creator-only (enforced in the service); ADMIN / SUPERADMIN removed.
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> cancelIssueNote(
                         @PathVariable Integer id,
                         Authentication authentication) {
@@ -339,7 +339,7 @@ public class IssueNoteController {
          * Use /pending-rm-approval for RM queue or /pending-issue for Stores queue.
          */
         @GetMapping("/pending-approval")
-        @PreAuthorize("hasAnyRole('PLANTMANAGER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
+        @PreAuthorize("hasAnyRole('DEPTHEAD', 'ADMIN', 'SUPERADMIN')")
         public ResponseEntity<Map<String, Object>> getPendingApproval(
                         @RequestParam(defaultValue = "0") int page,
                         @RequestParam(defaultValue = "10") int size) {
@@ -404,7 +404,7 @@ public class IssueNoteController {
          * Get issue notes by department
          */
         @GetMapping("/by-department/{deptId}")
-        @PreAuthorize("hasAnyRole('PLANTMANAGER', 'USER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'DEPTHEAD', 'ADMIN', 'SUPERADMIN', 'SUPERVISOR')")
         public ResponseEntity<Map<String, Object>> getByDepartment(
                         @PathVariable Integer deptId,
                         @RequestParam(defaultValue = "0") int page,
@@ -453,7 +453,7 @@ public class IssueNoteController {
          * GET /api/v1/issue-notes/export?format=xlsx|csv&search=&approvedStatus=&storesByStatus=&departmentId=
          */
         @GetMapping("/export")
-        @PreAuthorize("hasAnyRole('USER', 'PLANTMANAGER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
+        @PreAuthorize("hasAnyRole('USER', 'ISSUECONFIRM', 'RECEIPTCONFIRM', 'ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'DEPTHEAD', 'VIEWER', 'SUPERVISOR')")
         public ResponseEntity<byte[]> exportIssueNotes(
                         @RequestParam(defaultValue = "csv") String format,
                         @RequestParam(required = false) String search,
@@ -520,7 +520,7 @@ public class IssueNoteController {
          * Get dashboard statistics
          */
         @GetMapping("/statistics")
-        @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN', 'PLANTMANAGER', 'ISSUECONFIRM')")
+        @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN', 'ISSUECONFIRM')")
         public ResponseEntity<Map<String, Object>> getStatistics() {
                 IssueNoteStatisticsResponse stats = issueNoteService.getStatistics();
 

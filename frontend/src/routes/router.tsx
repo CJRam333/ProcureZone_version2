@@ -52,8 +52,6 @@ import {
   MasterDataPage,
   CompaniesListPage,
   CompanyFormPage,
-  PlantsListPage,
-  PlantFormPage,
   LocationsListPage,
   LocationFormPage,
   DepartmentsListPage,
@@ -69,7 +67,6 @@ import {
   UserFormPage,
   RolesListPage,
   RoleFormPage,
-  CropMasterPage,
   // Mapping Pages
   CompanyDeptMappingPage,
   CompanyLocationMappingPage,
@@ -594,34 +591,15 @@ const router = createBrowserRouter([
               },
             ],
           },
-          // Plants
+          // Plants (GHOSTED, Package C): every route redirects to /dashboard so no user (incl. ADMIN /
+          // SUPERADMIN) reaches the plant master or plant-material screens. Pages are preserved; restore
+          // the ProtectedRoute elements to bring them back.
           {
             path: 'plants',
             children: [
-              {
-                index: true,
-                element: (
-                  <ProtectedRoute roles={['SUPERADMIN']}>
-                    <PlantsListPage />
-                  </ProtectedRoute>
-                ),
-              },
-              {
-                path: 'new',
-                element: (
-                  <ProtectedRoute roles={['SUPERADMIN']}>
-                    <PlantFormPage />
-                  </ProtectedRoute>
-                ),
-              },
-              {
-                path: ':id/edit',
-                element: (
-                  <ProtectedRoute roles={['SUPERADMIN']}>
-                    <PlantFormPage />
-                  </ProtectedRoute>
-                ),
-              },
+              { index: true, element: <Navigate to="/dashboard" replace /> },
+              { path: 'new', element: <Navigate to="/dashboard" replace /> },
+              { path: ':id/edit', element: <Navigate to="/dashboard" replace /> },
             ],
           },
           // Locations
@@ -842,14 +820,10 @@ const router = createBrowserRouter([
               },
             ],
           },
-          // Crops Master
+          // Crops Master (GHOSTED, Package C): a plant-indent master; page preserved
           {
             path: 'crops',
-            element: (
-              <ProtectedRoute roles={['SUPERADMIN']}>
-                <CropMasterPage />
-              </ProtectedRoute>
-            ),
+            element: <Navigate to="/dashboard" replace />,
           },
           // Materials (in masters)
           {
@@ -943,7 +917,7 @@ const router = createBrowserRouter([
           },
           {
             path: 'plant-materials',
-            element: <Navigate to="/masters/plants?tab=material-mapping" replace />,
+            element: <Navigate to="/dashboard" replace />,
           },
         ],
       },

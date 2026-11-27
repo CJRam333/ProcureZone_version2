@@ -28,14 +28,14 @@ const DashboardPage: React.FC = () => {
   // Creator column only matters to roles that can see other people's documents;
   // a plain USER only ever sees their own, so it would be redundant for them.
   const showCreatorColumn = hasAnyRole([
-    'SUPERVISOR', 'DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT', 'ISSUECONFIRM', 'ADMIN', 'SUPERADMIN',
+    'SUPERVISOR', 'DEPTHEAD', 'PROCUREMENT', 'ISSUECONFIRM', 'ADMIN', 'SUPERADMIN',
   ]);
 
   // Quick Actions visibility, derived per-role. DEPTHEAD was previously missing from both (symptom
   // 5). The Quick Actions card renders only if at least one action is available — a role with no
   // actions (e.g. PROCUREMENT, which creates neither indents nor issue notes) sees no card at all.
-  const canCreateIndent = hasAnyRole(['SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'SUPERVISOR', 'DEPTHEAD']);
-  const canCreateIssueNote = hasAnyRole(['SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'ISSUECONFIRM', 'SUPERVISOR', 'DEPTHEAD']);
+  const canCreateIndent = hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'SUPERVISOR', 'DEPTHEAD']);
+  const canCreateIssueNote = hasAnyRole(['SUPERADMIN', 'ADMIN', 'USER', 'ISSUECONFIRM', 'SUPERVISOR', 'DEPTHEAD']);
   const hasAnyQuickAction = canCreateIndent || canCreateIssueNote;
 
   // Identity-aware key (+ staleTime:0 + refetchOnMount:'always') so one viewer's role-scoped activity

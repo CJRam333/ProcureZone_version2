@@ -107,7 +107,7 @@ public class IndentController {
      * GET /api/v1/indents?page=0&size=10&sort=indentDate,desc
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
+    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
     public ResponseEntity<Page<IndentListResponse>> listIndents(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -139,7 +139,7 @@ public class IndentController {
      * GET /api/v1/indents/export?format=xlsx|csv&search=...&status=...&...
      */
     @GetMapping("/export")
-    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
+    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
     public ResponseEntity<byte[]> exportIndents(
             @RequestParam(defaultValue = "excel") String format,
             @RequestParam(required = false) String search,
@@ -268,7 +268,7 @@ public class IndentController {
      */
 
     @GetMapping("/search")
-    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
+    @PreAuthorize("hasAnyRole('DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE', 'GOODSINCHARGE', 'VIEWER', 'ADMIN', 'SUPERADMIN', 'USER', 'SUPERVISOR')")
     public ResponseEntity<Page<IndentListResponse>> searchIndents(
             @RequestParam String q,
             @RequestParam(defaultValue = "0") int page,

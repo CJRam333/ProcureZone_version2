@@ -49,7 +49,7 @@ public class BulkImportController {
      *         download)
      */
     @PostMapping(value = "/materials", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<ImportResultWithId> importMaterials(
             @RequestParam("file") MultipartFile file,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -132,7 +132,7 @@ public class BulkImportController {
      * @return CSV file containing all import errors
      */
     @GetMapping("/materials/errors/{importId}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<byte[]> downloadImportErrors(@PathVariable String importId) {
 
         logger.info("GET /api/v1/bulk-import/materials/errors/{} - Error download request", importId);
@@ -168,7 +168,7 @@ public class BulkImportController {
      * Roles: SUPERADMIN, ADMIN, MANAGER
      */
     @GetMapping("/materials/result/{importId}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<ImportResultResponse> getImportResult(@PathVariable String importId) {
 
         logger.info("GET /api/v1/bulk-import/materials/result/{} - Result lookup request", importId);

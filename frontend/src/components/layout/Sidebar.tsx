@@ -198,12 +198,13 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggle, mobileOpen = fal
     moduleCode: 'MASTERS',
     items: [
       { path: '/masters/companies', label: 'Companies', icon: <FaBuilding /> },
-      { path: '/masters/plants', label: 'Plants', icon: <FaIndustry /> },
+      // Plant Manager / plant modules are GHOSTED (Package C): entry hidden, code and data preserved.
+      { path: '/masters/plants', label: 'Plants', icon: <FaIndustry />, hidden: true },
       { path: '/masters/locations', label: 'Locations', icon: <FaMapMarkerAlt /> },
       { path: '/masters/departments', label: 'Departments', icon: <FaSitemap /> },
       { path: '/masters/sections', label: 'Sections', icon: <FaLayerGroup /> },
       { path: '/masters/uom', label: 'Unit of Measure', icon: <FaRuler /> },
-      { path: '/masters/crops', label: 'Crop Types', icon: <FaLeaf />, roles: ['SUPERADMIN', 'ADMIN', 'PLANTMANAGER'] },
+      { path: '/masters/crops', label: 'Crop Types', icon: <FaLeaf />, roles: ['SUPERADMIN', 'ADMIN'], hidden: true },
       { path: '/masters/materials', label: 'Materials', icon: <FaCubes /> },
       { path: '/masters/vendors', label: 'Vendors', icon: <FaHandshake />, moduleCode: 'VENDOR_MASTER', future: true },
       { path: '/masters/employees', label: 'Employees', icon: <FaUsers /> },

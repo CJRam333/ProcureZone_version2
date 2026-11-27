@@ -552,7 +552,7 @@ public class IssueNoteService {
      * Visibility is role-scoped:
      *   USER             → own issue notes only
      *   SUPERVISOR       → own + direct subordinates'
-     *   DEPTHEAD / PLANTMANAGER → their department
+     *   DEPTHEAD → their department (PLANTMANAGER is ghosted: no list scope of its own)
      *   PROCUREMENT / ISSUECONFIRM / ADMIN / SUPERADMIN → global
      */
     @Transactional(readOnly = true)
@@ -568,7 +568,7 @@ public class IssueNoteService {
                     "SUPERADMIN".equals(r) || "ADMIN".equals(r) ||
                     "PROCUREMENT".equals(r) || "ISSUECONFIRM".equals(r));
             boolean isDeptScoped = !isGlobal && roles.stream().anyMatch(r ->
-                    "DEPTHEAD".equals(r) || "PLANTMANAGER".equals(r));
+                    "DEPTHEAD".equals(r));
             boolean isSupervisor = !isGlobal && !isDeptScoped && roles.contains("SUPERVISOR");
             boolean isUserOnly   = !isGlobal && !isDeptScoped && !isSupervisor;
 

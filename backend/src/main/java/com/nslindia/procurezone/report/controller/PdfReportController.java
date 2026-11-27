@@ -53,7 +53,7 @@ public class PdfReportController {
      * Generate generic PDF report
      */
     @PostMapping("/generate")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'VIEWER', 'DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'USER', 'VIEWER', 'DEPTHEAD', 'PROCUREMENT')")
     public ResponseEntity<byte[]> generateReport(@RequestBody PdfReportRequest request) {
         try {
             log.info("Generating PDF report: {}", request.getTitle());
@@ -75,7 +75,7 @@ public class PdfReportController {
      * Generate Indent PDF by ID
      */
     @GetMapping("/indent/{indentId}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'VIEWER', 'DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'USER', 'VIEWER', 'DEPTHEAD', 'PROCUREMENT', 'FLOORINCHARGE')")
     public ResponseEntity<byte[]> generateIndentPdf(@PathVariable Integer indentId) {
         try {
             log.info("Generating PDF for Indent ID: {}", indentId);
@@ -102,7 +102,7 @@ public class PdfReportController {
      * Generate Indent PDF from provided data (for preview)
      */
     @PostMapping("/indent/preview")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'USER', 'VIEWER', 'DEPTHEAD', 'PLANTMANAGER', 'PROCUREMENT')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'USER', 'VIEWER', 'DEPTHEAD', 'PROCUREMENT')")
     public ResponseEntity<byte[]> generateIndentPdfPreview(@RequestBody IndentPdfData pdfData) {
         try {
             log.info("Generating Indent PDF preview: {}", pdfData.getIndentNumber());
@@ -128,7 +128,7 @@ public class PdfReportController {
      * Generate Purchase Order PDF by ID
      */
     @GetMapping("/purchase-order/{poId}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'PROCUREMENT')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT')")
     public ResponseEntity<byte[]> generatePurchaseOrderPdf(@PathVariable Integer poId) {
         try {
             log.info("Generating PDF for Purchase Order ID: {}", poId);
@@ -155,7 +155,7 @@ public class PdfReportController {
      * Generate Purchase Order PDF from provided data (for preview)
      */
     @PostMapping("/purchase-order/preview")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER', 'PROCUREMENT')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PROCUREMENT')")
     public ResponseEntity<byte[]> generatePoPdfPreview(@RequestBody PurchaseOrderPdfData pdfData) {
         try {
             log.info("Generating PO PDF preview: {}", pdfData.getPoNumber());

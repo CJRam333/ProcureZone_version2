@@ -4,7 +4,6 @@ import { Row, Col, Card } from 'react-bootstrap';
 import { PageHeader } from '../../components/common';
 import {
   FaBuilding,
-  FaIndustry,
   FaMapMarkerAlt,
   FaSitemap,
   FaLayerGroup,
@@ -14,8 +13,6 @@ import {
   FaCubes,
   FaHandshake,
   FaRuler,
-  FaLeaf,
-  FaLink,
   FaProjectDiagram,
 } from 'react-icons/fa';
 
@@ -44,13 +41,6 @@ const masterGroups: MasterGroup[] = [
         icon: <FaBuilding />,
         path: '/masters/companies',
         color: '#2563eb',
-      },
-      {
-        title: 'Plants',
-        description: 'Manufacturing and processing plant records',
-        icon: <FaIndustry />,
-        path: '/masters/plants',
-        color: '#7c3aed',
       },
       {
         title: 'Locations',
@@ -127,13 +117,6 @@ const masterGroups: MasterGroup[] = [
         path: '/masters/uom',
         color: '#9333ea',
       },
-      {
-        title: 'Crop Types',
-        description: 'Agricultural crop classification for plants',
-        icon: <FaLeaf />,
-        path: '/masters/crops',
-        color: '#059669',
-      },
     ],
   },
   {
@@ -174,13 +157,6 @@ const masterGroups: MasterGroup[] = [
         icon: <FaCubes />,
         path: '/masters/locations?tab=material-mapping',
         color: '#ca8a04',
-      },
-      {
-        title: 'Plant-Material',
-        description: 'Material stock levels per plant',
-        icon: <FaLink />,
-        path: '/masters/plants?tab=material-mapping',
-        color: '#7c3aed',
       },
     ],
   },

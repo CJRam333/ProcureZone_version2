@@ -110,7 +110,7 @@ public class CompanyController {
      * @return the created company
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<CompanyResponse> createCompany(
             @Valid @RequestBody CreateCompanyRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -129,7 +129,7 @@ public class CompanyController {
      * @return the updated company
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<CompanyResponse> updateCompany(
             @PathVariable @Min(1) Integer id,
             @Valid @RequestBody UpdateCompanyRequest request,

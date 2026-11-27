@@ -47,7 +47,7 @@ const IssueNotesListPage: React.FC = () => {
 
   const pageTitle = hasAnyRole(['ADMIN', 'SUPERADMIN', 'PROCUREMENT', 'ISSUECONFIRM'])
     ? 'All Issue Notes'
-    : hasAnyRole(['DEPTHEAD', 'PLANTMANAGER'])
+    : hasAnyRole(['DEPTHEAD'])
     ? 'Department Issue Notes'
     : hasAnyRole(['SUPERVISOR'])
     ? 'My Team Issue Notes'

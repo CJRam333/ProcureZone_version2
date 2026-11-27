@@ -85,7 +85,7 @@ public class CropController {
      * Create a new crop.
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<Map<String, Object>> createCrop(@RequestBody Map<String, Object> body) {
         logger.info("POST /api/v1/crops - Creating crop: {}", body.get("cropName"));
 
@@ -103,7 +103,7 @@ public class CropController {
      * Update a crop.
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'PLANTMANAGER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN')")
     public ResponseEntity<Map<String, Object>> updateCrop(
             @PathVariable Integer id,
             @RequestBody Map<String, Object> body) {

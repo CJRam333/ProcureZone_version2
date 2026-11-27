@@ -91,7 +91,9 @@ public class PlantController {
      * Create a new plant.
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    // Package C: plant master writes are closed (plants are managed by the data team, not from the UI).
+    // GET endpoints stay open: the core indent / employee forms read GET /plants/active.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<PlantResponse> createPlant(
             @Valid @RequestBody CreatePlantRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -105,7 +107,9 @@ public class PlantController {
      * Update an existing plant.
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    // Package C: plant master writes are closed (plants are managed by the data team, not from the UI).
+    // GET endpoints stay open: the core indent / employee forms read GET /plants/active.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<PlantResponse> updatePlant(
             @PathVariable @Min(1) Integer id,
             @Valid @RequestBody UpdatePlantRequest request,
@@ -119,7 +123,9 @@ public class PlantController {
      * Delete a plant.
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    // Package C: plant master writes are closed (plants are managed by the data team, not from the UI).
+    // GET endpoints stay open: the core indent / employee forms read GET /plants/active.
+    @PreAuthorize("denyAll()")
     public ResponseEntity<Void> deletePlant(
             @PathVariable @Min(1) Integer id,
             @AuthenticationPrincipal UserPrincipal principal) {
