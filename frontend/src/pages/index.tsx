@@ -2,7 +2,7 @@
 export { LoginPage } from './auth';
 
 // Dashboard
-export { DashboardPage } from './dashboard';
+export { DashboardPage, PendingListPage } from './dashboard';
 
 // Analytics
 export { AnalyticsDashboard } from './analytics';

@@ -5,6 +5,7 @@ import ProtectedRoute from './ProtectedRoute';
 import {
   LoginPage,
   DashboardPage,
+  PendingListPage,
   AnalyticsDashboard,
   IndentsListPage,
   IndentDetailPage,
@@ -115,6 +116,10 @@ const router = createBrowserRouter([
       {
         path: 'dashboard',
         element: <DashboardPage />,
+      },
+      {
+        path: 'dashboard/pending/:key',
+        element: <PendingListPage />,
       },
       {
         path: 'analytics',

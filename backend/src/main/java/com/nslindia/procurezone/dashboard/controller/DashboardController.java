@@ -3,7 +3,10 @@ package com.nslindia.procurezone.dashboard.controller;
 import com.nslindia.procurezone.dashboard.dto.DashboardStatisticsResponse;
 import com.nslindia.procurezone.dashboard.dto.DashboardStatisticsResponse.*;
 import com.nslindia.procurezone.dashboard.dto.DashboardActivityItem;
+import com.nslindia.procurezone.dashboard.dto.PendingWork;
 import com.nslindia.procurezone.dashboard.service.DashboardService;
+import com.nslindia.procurezone.dashboard.service.PendingWorkService;
+import com.nslindia.procurezone.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +27,7 @@ import java.util.List;
 public class DashboardController {
 
     private final DashboardService dashboardService;
+    private final PendingWorkService pendingWorkService;
 
     /**
      * Get comprehensive dashboard statistics
@@ -229,6 +233,31 @@ public class DashboardController {
 
         log.debug("Fetching latest activity feed (limit={})", limit);
         return ResponseEntity.ok(dashboardService.getLatestActivity(limit));
+    }
+
+    /**
+     * Pending work for the caller (D13): the tiles for their role(s), each with its pending number.
+     * GET /api/v1/dashboard/pending
+     */
+    @GetMapping("/pending")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<PendingWork.Summary> getPendingSummary(Authentication authentication) {
+        return ResponseEntity.ok(pendingWorkService.summary(principalOf(authentication)));
+    }
+
+    /**
+     * The documents behind one pending tile; its count always equals the tile's number.
+     * GET /api/v1/dashboard/pending/{key}
+     */
+    @GetMapping("/pending/{key}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<PendingWork.ListResult> getPendingList(
+            @PathVariable String key, Authentication authentication) {
+        return ResponseEntity.ok(pendingWorkService.list(principalOf(authentication), key));
+    }
+
+    private static UserPrincipal principalOf(Authentication authentication) {
+        return (UserPrincipal) authentication.getPrincipal();
     }
 
     /**

@@ -75,6 +75,29 @@ export interface LatestActivityItem {
     creatorName: string | null;
 }
 
+// Dashboard "pending work" (D13): one tile = one number = one list.
+export interface PendingTile {
+    key: string;
+    label: string;
+    count: number;
+    clickable: boolean;
+}
+
+export interface PendingItem {
+    type: "INDENT" | "ISSUE_NOTE";
+    id: number;
+    number: string;
+    raiserName: string | null;
+    date: string | null;
+    stage: string;
+    heldBy: string | null;
+}
+
+export interface PendingList {
+    tile: PendingTile;
+    items: PendingItem[];
+}
+
 // ============== API Functions ==============
 
 export const dashboardApi = {
@@ -160,6 +183,20 @@ export const dashboardApi = {
     getAlerts: async (): Promise<SystemAlert[]> => {
         const response = await apiClient.get<SystemAlert[]>(
             "/dashboard/alerts"
+        );
+        return response.data;
+    },
+
+    // Pending work for the signed-in user's role(s): the tiles, each with its pending number.
+    getPendingSummary: async (): Promise<{ tiles: PendingTile[] }> => {
+        const response = await apiClient.get<{ tiles: PendingTile[] }>("/dashboard/pending");
+        return response.data;
+    },
+
+    // The documents behind one tile; the count always equals the tile's number.
+    getPendingList: async (key: string): Promise<PendingList> => {
+        const response = await apiClient.get<PendingList>(
+            `/dashboard/pending/${encodeURIComponent(key)}`
         );
         return response.data;
     },

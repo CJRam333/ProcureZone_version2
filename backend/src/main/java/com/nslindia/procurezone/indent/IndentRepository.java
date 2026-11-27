@@ -167,6 +167,21 @@ public interface IndentRepository extends JpaRepository<Indent, Integer> {
         List<String> findLatestIndentNumbers(Pageable pageable);
 
         /**
+         * Dashboard "pending work" candidates (read-only; added for the dashboard, no other caller).
+         * A deliberately WIDE net - everything that could still be waiting on somebody: not soft-deleted
+         * (status 0) or rejected/cancelled (4), not RM-rejected (approvedStatus 2/4), not HOD-rejected
+         * (finalStatus 2), and not finished with Procurement (procurementStatus 7 PO Released / 9 Cash Buy).
+         * The caller narrows it with IndentApprovalGuard.stageOf, the single definition of "stage", so this
+         * query never decides what pending means.
+         */
+        @EntityGraph(attributePaths = { "company", "department", "plant", "employee", "createdBy", "status", "approvedBy",
+                        "approvedStatus", "finalStatus", "procurementStatus" })
+        @Query("SELECT i FROM Indent i WHERE i.status.id NOT IN (0, 4) "
+                        + "AND i.approvedStatus.id NOT IN (2, 4) AND i.finalStatus.id <> 2 "
+                        + "AND i.procurementStatus.id NOT IN (7, 9)")
+        List<Indent> findDashboardCandidates();
+
+        /**
          * Get the MAX value across all purely numeric indent_no values.
          * Fallback when the most recent record has a non-numeric indent_no
          * (e.g., mis-generated alphanumeric records from a previous deployment).

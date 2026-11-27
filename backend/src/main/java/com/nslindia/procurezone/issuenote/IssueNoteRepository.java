@@ -189,4 +189,12 @@ public interface IssueNoteRepository extends JpaRepository<IssueNote, Integer> {
                 @Param("approvedStatus") Integer approvedStatus,
                 @Param("storesByStatus") Integer storesByStatus,
                 Pageable pageable);
+
+    /**
+     * Dashboard "pending work" candidates (read-only; added for the dashboard, no other caller): submitted (2)
+     * or RM-approved (3) notes. The caller narrows it with IssueNoteApprovalGuard.stageOf (RM / STORES), the
+     * single definition of "stage", so this query never decides what pending means.
+     */
+    @Query("SELECT i FROM IssueNote i WHERE i.status IN (2, 3)")
+    java.util.List<IssueNote> findDashboardCandidates();
 }
