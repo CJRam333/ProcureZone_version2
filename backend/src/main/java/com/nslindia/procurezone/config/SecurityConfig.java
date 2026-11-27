@@ -2,6 +2,7 @@ package com.nslindia.procurezone.config;
 
 import java.time.Clock;
 
+import org.springframework.http.HttpMethod;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,6 +39,18 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/health").permitAll()
+                        // Package C: ghosted modules and locked stock writes answer 403 HERE, in the filter
+                        // chain, so the answer never depends on the request body (method security
+                        // @PreAuthorize runs after request validation, so a malformed body got 400 first).
+                        // The @PreAuthorize("denyAll()") on the controllers stays as the second line.
+                        .requestMatchers("/api/v1/plant-indents/**").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/plants/**").denyAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/plants/**").denyAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/plants/**").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/plant-materials/**").denyAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/plant-materials/**").denyAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/plant-materials/**").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/indents/*/hold", "/api/v1/indents/*/resume").denyAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
