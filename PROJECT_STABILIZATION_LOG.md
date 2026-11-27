@@ -3683,3 +3683,51 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
   `issueNotesApi.update` / `delete` call endpoints that do not exist; the dashboard pending-issue-note counts use their own queries;
   the unused legacy `dto/issuenote/*` classes still carry `unitOfMeasureId`; legacy rows left at the RM stage by a Supervisor or HOD
   keep waiting for their manager (not moved); roles come from the JWT, so changes apply at the next sign-in.
+
+## 2026-11-27 — Package C: data rules, ghosting and UAT fixes (committed locally on branch `package-c`, NOT pushed, NOT deployed)
+- **Branch:** `package-c`, created from `package-b` (`c8633bb`). 12 commits on top of it. Nothing merged or pushed. `item 9` (Stores role name) is
+  deliberately NOT done: it needs a decision (see below).
+- **1 Reporting-line rules on every save** (`1535996`). Writers found: admin screen create / update / delete (`EmployeeReportingService`),
+  employee create and update (`EmployeeService`). No LDAP sync or importer writes the table. One `ReportingLineValidator`: no self-reporting;
+  the manager must exist; a user whose manager is not a Department Head needs that manager to have exactly one Department Head above them;
+  a Department Head is the top (cannot report to anyone); no loops; nothing between RM and HOD; update cannot reactivate a row while another
+  manager is active; delete / remove cannot strip an RM of their HOD. Employee edit skips an UNCHANGED manager (the form re-sends it).
+- **2 Plant Manager and plant modules ghosted** (`10e4e8d`, `a4d1378`). PLANTMANAGER removed from every `@PreAuthorize` (26 controllers) and the
+  two list scopes (indent, issue note). `/api/v1/plant-indents/**` answers 403; `/plants` writes answer 403 (GET stays: the indent form, indent
+  list, employee form and inventory report read `GET /plants/active`). Frontend: Plants and Crop Types hidden, three master tiles removed, routes
+  redirect to `/dashboard`. Left alone because shared: ItemsPreview, `GET /plants/*`, the stock readers behind the issue-note stock checks,
+  the SAP CSV import (`MaterialImportService`), dashboard counts, WorkflowRecipientResolver, PlantSecurityService, RoleNormalizer mapping, the
+  Inventory read-only view. Role row and data untouched.
+- **3 Stock locked** (`beb089b`). POST / PUT / DELETE `/api/v1/plant-materials` had NO role check (any signed-in user could change stock rows);
+  now 403. Only writer of `tbl_map_company_plant_material` left: the SAP CSV import. Callers of `inventoryService.addStock`: none in issue notes
+  (removed in Package B); STILL `GRNService.java:284` (GRN final approval). Other stock writers NOT changed, reported: `POST /inventory/adjustment`
+  (`adjustStock`) and POST / PUT / DELETE `/company-location-materials` (edits a location quantity). Decision needed.
+- **4 Mail traceability** (`58a191a`). `EmailLog` / `EmailRequest` carry `referenceType` / `referenceId` (columns existed, V20/V21); all 7 indent mails
+  pass ("INDENT", id) and all 4 issue-note routes pass ("ISSUE_NOTE", id). Dead `IndentNotificationService` and the multi-indent reminder digest left.
+- **5 Reject bug** (`2252c92`). `tbl_indent_status`: 2 = Rejected, **4 = Final Approved**. The reject paths wrote 4. Now: RM reject = approved 2;
+  HOD reject = final 2 + procurement 2 (the legacy 3-2-2 convention in UAT), RM approval and `approvedBy` kept; Procurement reject (no legacy
+  convention) = procurement 2, new label "Procurement Rejected". The smart reject hands off by stage. 3 old rows (status 4 / approved 4) are not
+  rewritten; they display "Rejected" instead of "RM Approved".
+- **6 Reject mails** (`3a34187`). RM reject -> `INDENT_L1_REJECTED` to the raiser; HOD reject -> `INDENT_L2_REJECTED` to the raiser, CC the raiser's RM,
+  never the rejector; failure never blocks. Procurement reject sends nothing (no template). Issue-note reject mails unchanged: RM reject and Stores
+  reject each go to the creator only.
+- **7 Email on save** (`02514d0`). A value containing "@" must be name@dotted-domain. Username-style identifiers (no "@", local login) and empty stay
+  allowed: `emp_email` is also the login identifier and in the UAT snapshot 12 of 117 active employees are username-style (none empty), so a
+  blanket rule would block every new local account. On update only a CHANGED value is validated.
+- **8 Hold / resume ghosted** (`0da0484`). 403. `complete`: PROCUREMENT / FLOORINCHARGE / GOODSINCHARGE, status 5 -> 8 only; status 5 is no longer
+  produced, so it only applies to the 7 legacy status-5 indents. Not changed.
+- **9 Stores role name: NOT DONE, awaiting decision.** Role 12 `IissueConfirm` normalizes to IISSUECONFIRM, so `hasRole('ISSUECONFIRM')` matches
+  nobody. Mapping both spellings gives its 15 active holders (19 active role rows) access BEYOND issue-note Stores actions: dashboard (6 of 15 gain
+  it), GRN list + export (6), issue-note list / export (8), company-wide issue-note visibility (13; the issue-note list treats ISSUECONFIRM as global).
+- **10 Stores mail wording** (`87a3431`). New template `ISSUE_NOTE_AUTO_TO_STORES` via V62 (INSERT only, NOT EXISTS guard, no DDL); used when a
+  Supervisor's / HOD's own note is raised, with real names instead of "User #id". Normal-user mail unchanged.
+- **Safety:** no migration adds a constraint or key (guarded by a test). DDL proposals for the email rule and the reject states, with blocking-row
+  counts, are in `docs/investigation/dq/constraints/07_package_c_constraints.sql` (git-ignored folder, file only, nothing executed).
+- **Verification (Rule 7):** `mvn compile`, `tsc -b`, `vite build` pass. `mvn test`: 141 tests, 1 failure (`AuthControllerIntegrationTest`, login 401,
+  pre-existing); 52 new Package C tests pass. ESLint on the 8 changed frontend files: identical to `package-b`. End-to-end on a throw-away copy of the
+  local DB with the real jar: 91 of 91 checks pass (indent chain, all three reject states, reject mails and references, issue-note flows, Stores
+  template + V62 re-run no-op, reporting rules through the real admin and employee endpoints, email rules, plant / stock / hold 403s even with an
+  empty body, SAP stock sum unchanged). That run also found, and fixed, that `denyAll` answered 400 before 403 for a malformed body (now also
+  denied in the filter chain). Scratch DB dropped; `seeds_indent` unchanged (row counts and table checksums incl. flyway history and templates).
+- **Before deploy (UAT):** run `docs/investigation/PACKAGE_C_UAT_READONLY_CHECKS.sql` (C1-C12). On the snapshot: 3 HODs report to someone (C2), 4 RMs
+  have a broken manager (C3), 17 Plant Manager holders (C4), 3 old-code rejected rows (C5), 15 Stores-role holders (C12).
