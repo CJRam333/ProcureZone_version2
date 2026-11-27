@@ -3790,3 +3790,67 @@ nothing deployed, UAT not touched. Self-reporting employees: PARKED by the owner
   APP_BASE_URL showed the WARN and link-less mails. `seeds_indent` unchanged (row counts and table checksums).
 - **UAT setup:** set `APP_BASE_URL=http://172.16.9.158` in the service environment. Without it nothing breaks; mails just have no link.
   Flyway applies V63 at startup (data only). `MAIL_REDIRECT_*` is unchanged.
+
+## 2026-11-27 — UAT round 2: search, dashboard, reports, mail fault (committed locally on branch `uat-round-2`, NOT pushed, NOT deployed)
+**REAL-FLOW VERIFICATION PENDING for every item below.** C: had 704 MB free (the rule is 1 GB), so no scratch database was created and the
+real flows (raise indent / issue note through the picker, approve, dashboards per role, run each report filter, download both reports) were
+NOT run. Unit and repository tests, `mvn test`, `tsc -b` and `vite build` were. When space is freed: clone the scratch DB, run the flows, drop it.
+Investigation queries ran read-only on `seeds_indent_dq`; nothing was written to it. UAT untouched; no push; `seeds_indent` untouched.
+No guard, role check or approval rule was edited (`IndentApprovalGuard`, `IssueNoteApprovalGuard`, `SecurityConfig`, `ProtectedRoute` show no diff
+against `dd4403f`); the only routing change is ONE new authenticated route for the new dashboard list page. No migration in this round (V64 not used).
+- **S1/S6, S8/S10/S12 (commit a393d3e).** One query (`CompanyPlantMaterialMapRepository.searchForDropdownAllCompanies`) fed the picker, the Inventory stock
+  view and its export, ordered by `m.code` only and grouped per material+company+plant. A company stocked in two plants therefore appeared twice
+  (BEP-CRY-COMBO-KIT on the DQ copy: 10 rows for 6 companies; all 663 active materials: 691 rows for 683 material+company pairs). Not a duplicate
+  material: the same company, two plants. Now: picker = one row per material+company with stock summed over that company's plants; ranking in
+  ORDER BY only (0 description equals, 1 starts with, 2 contains, 3 code match, 4 other, then alphabetical by description); the WHERE still
+  matches code/name/description; typed `%` `_` are literal (escape `!`). The stock view keeps per-plant rows, ranked the same way (order only).
+  Legitimate multi-company materials (6 on the DQ copy) stay: one row per company, company name in every row (Option A).
+  Catalogue data, reported not changed: 4 codes are used by 2+ materials (one of them by 10), 1 material has a blank code (inactive).
+- **S9, S11 (commit 7369b04).** S9: `placeholderData: keepPreviousData` on the picker query showed the previous term's list under the new text
+  during the 300 ms debounce and the request. Removed; the list shows only when the debounced term equals the typed text, otherwise "Searching...";
+  superseded requests are aborted. S11: the issue-note form never showed the company on the selected line (the indent form did); both now do, with
+  "No company mapped" for an unmapped material. `companyId` still goes into the request exactly as before (`details[].companyId`); what the backend stores is unchanged.
+- **S17: investigation only, nothing changed.** Model: `tbl_material_master` (id, code, name, description, status) has NO vendor / manufacturer field.
+  The code is the SAP material code: `MaterialImportService` creates a material from the CSV with name = description = code, and maps it to
+  company+plant in `tbl_map_company_plant_material` with the stock. The only vendor text is free text on the indent line (`indent_details_vendor`) and `tbl_vendors` (POs/GRN).
+  So "Master Mix from several vendors" can only be separate SAP codes; one code under several companies is a stocking location, not a vendor.
+  DQ copy: 663 active materials; name = code for 658, description = code for 108; 6 materials are mapped to more than one company; 6 descriptions sit
+  under more than one company (all single-material: BEP-STRIP-RR-CP4EP 6 companies, BEP-CRY-COMBO-KIT 6, BPW-FIL-TIPS-200UL 5, BOM-TAQ-6nM-MGB 5,
+  BPW-PCR-384-WEL-PL 2, BCH-COLCHICINE-10G 2); 4 descriptions are used by 2+ different materials (16 materials); 9 groups share their first 25
+  characters with different codes. "Master Mix" is not reproduced locally as a multi-vendor case (BCH-MAST MIX-100ML and BCH-PCR-M-MIX-4ML each sit under one company).
+  Options: (a) company name in every label (done by this round, effort small, no risk, but does not tell two vendors' products apart);
+  (b) separate SAP codes per vendor via master data / SAP (effort: business + SAP, no app change; risk: needs the SAP owner and a catalogue cleanup);
+  (c) a vendor/manufacturer column on the material master shown in the picker (effort medium: migration, import, forms, reports; risk: the SAP CSV carries no vendor, so it must be maintained by hand).
+  Recommendation: keep (a) now, then decide (b) vs (c) with the SAP owner: if SAP can issue distinct codes, (b) is cleanest; (c) only if SAP cannot.
+- **D13 (commit 6bc093e).** Before: the dashboard's only data was the "Latest Activity" feed (every recent indent / issue note whatever its status).
+  The older `/dashboard/statistics`, `/summary`, `/pending-approvals`, `/alerts` endpoints (no page calls them) count `indent_status = 2`, which `tbl_indent_status`
+  names "Rejected", system-wide, and count drafts as pending (`IN (1,2,3)`): they disagree with the approval lists (DQ copy: old rule 10; summary rule 729; RM stage 2; HOD stage 16).
+  Now `GET /dashboard/pending` (tiles) and `/dashboard/pending/{key}` (the list); count = list size by construction; stages from the guards' `stageOf`;
+  RM/HOD indent tiles and RM/Stores issue-note tiles reuse the very queues the approval pages use. SUPERVISOR: waiting for my approval (direct reports);
+  DEPTHEAD: HOD stage under me; PROCUREMENT: Procurement stage (PO released / cash buy = finished, soft-deleted excluded) and ready to issue;
+  ISSUECONFIRM: ready to issue; everyone: my documents in progress with who holds each; ADMIN/SUPERADMIN: system-wide counts, not clickable, no list.
+  Never counted: drafts, rejected, cancelled, issued, completed. DECISION NEEDED: Procurement counts indents On Hold (p=8) as still with Procurement
+  (DQ copy: 72 at the Procurement stage, 41 of them On Hold, mostly legacy); excluding Hold is a one-line change.
+- **R15, R16 (commit 3991515).** R15 per filter: Indent Report Department was ignored for DEPTHEAD/SUPERVISOR/USER (`filterIndentsForCreators` had no `departmentId`);
+  Issue Note Report Status was never read by the endpoint, From/To were never sent nor supported, Department was ignored for creator-scoped roles; both
+  "Results" badges read `totalItems` (Spring sends `totalElements`) and always showed 0; Department column showed an id. All fixed with one test per filter.
+  R16: Excel/CSV were ADMIN-only and used `window.open`, which cannot carry the login token (the download failed). Now an authenticated download for
+  every role that opens the report, same parameters as the screen, same role scope, .xlsx (POI already in the project) or CSV UTF-8 with BOM, issue-note
+  file shows department names. Maximum 50,000 rows per file (stated on the page). Role scope was NOT changed; findings for the owner: both reports use the
+  same scoped service as the list pages (ADMIN/SUPERADMIN unscoped; DEPTHEAD indents = own + 2 levels of reports; SUPERVISOR = own + direct reports), so no report shows
+  more than the user's own list; but in `IssueNoteService.getAll` a DEPTHEAD whose account has no department id falls through to the UNSCOPED query (fail-open), and a DEPTHEAD's issue-note scope is
+  their whole department, not their reporting chain (differs from indents). The issue-note report now defaults to the last 30 days (the date fields it always showed are finally applied).
+- **M4 (commit 92afe82).** UAT Stores mail failed because one of six recipients was a plain username, not an email; the relay rejected the whole message.
+  `EmailService` (both send paths) now checks every To/CC/BCC with the employee-save rule, sends to the valid ones, one INFO line per skipped address, valid CC
+  becomes To if no To is valid, nothing valid = FAILED "no valid recipient" with no SMTP call and no retries; redirect applies to the reduced list; the audit row keeps the real
+  recipients. Reference columns: every indent / issue-note workflow send already passes type+id (guarded by `EmailReferenceTraceTest`); only PO, the reminder digest and the dead
+  notification services send without them. So NULL `log_reference_*` on UAT rows 6 and 13 means those rows were written by a build older than Package C: confirm with the timestamp query below.
+- **Verification:** `mvn test` 260 tests, 1 failure (`AuthControllerIntegrationTest`, login 401, pre-existing on HEAD); `tsc -b` and `vite build` pass; Node tests 15/15;
+  ESLint on touched files shows only errors that were already there (`any`, unused vars). New tests: MaterialPickerSearchTest 17, PendingWorkServiceTest 15,
+  ReportFilterTest 14, ReportExportTest 5, EmailRecipientValidationTest 14, frontend 15.
+- **UAT read-only checks after deploy** (all SELECT):
+  1. Picker fan-out the old picker showed: `SELECT m.material_code, COUNT(*) plants FROM tbl_map_company_plant_material s JOIN tbl_material_master m ON m.material_id=s.map_material WHERE s.map_status IN (0,1) GROUP BY m.material_id, s.map_comp HAVING COUNT(*)>1;` (the new picker returns one row per company for each of these).
+  2. S17 size: `SELECT COUNT(*) FROM (SELECT LOWER(TRIM(m.material_desc)) d FROM tbl_material_master m JOIN tbl_map_company_plant_material s ON s.map_material=m.material_id AND s.map_status IN (0,1) WHERE m.material_status=1 GROUP BY 1 HAVING COUNT(DISTINCT s.map_comp)>1) t;`
+  3. Dashboard numbers (compare with the tiles): `SELECT indent_status s, indent_approved_status a, indent_final_status f, indent_procurement_status p, COUNT(*) FROM tbl_indent_master GROUP BY 1,2,3,4;`
+  4. Reports, department filter for creator-scoped roles: `SELECT indent_dept, COUNT(*) FROM tbl_indent_master GROUP BY indent_dept;` then run the report for one department as a Supervisor and compare.
+  5. Mail rows: `SELECT log_id, log_template_code, log_status, log_reference_type, log_reference_id, log_sent_date FROM tbl_email_log WHERE log_template_code='ISSUE_NOTE_RM_APPROVED' ORDER BY log_id;` (compare log_sent_date with the Package C deploy time).
