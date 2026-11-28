@@ -112,6 +112,100 @@ public class EmailService {
             boolean redirected, boolean blocked) {
     }
 
+    // ------------------------------------------------------------------------------------------------
+    // Mail-health: this class only REPORTS faults to an optional listener (MailHealthAlertService registers
+    // itself when alerting is on). It never decides whether, when or to whom an alert goes, and a listener that
+    // throws can never break a send. No listener (tests, alerting off) = exactly the previous behaviour.
+    // ------------------------------------------------------------------------------------------------
+    private volatile java.util.function.Consumer<MailFault> faultListener;
+
+    public void setFaultListener(java.util.function.Consumer<MailFault> listener) {
+        this.faultListener = listener;
+    }
+
+    private void fault(MailFault fault) {
+        java.util.function.Consumer<MailFault> l = faultListener;
+        if (l == null) {
+            return;
+        }
+        try {
+            l.accept(fault);
+        } catch (Throwable t) {
+            log.warn("[MAIL-ALERT] fault listener failed (ignored, the send is not affected): {}", t.toString());
+        }
+    }
+
+    /** Faults of the alert / canary mails themselves are never reported (loop guard). */
+    private boolean reportable(EmailRequest request) {
+        return !request.isInternal() && !MailFault.isInternalTemplate(request.getTemplateCode());
+    }
+
+    /** True when {@code APP_BASE_URL} is a usable http(s) URL (mails then carry a direct link). */
+    public boolean baseUrlConfigured() {
+        return DocumentLinks.normalizeBaseUrl(baseUrlRaw).isPresent();
+    }
+
+    /** The SMTP host in use, for the startup notice ("n/a" when the sender is not a JavaMailSenderImpl). */
+    public String senderHost() {
+        return mailSender instanceof JavaMailSenderImpl impl ? impl.getHost() + ":" + impl.getPort() : "n/a";
+    }
+
+    /** The redirect policy in words: OFF / ON (fail-closed, no target) / ON (n targets). No addresses. */
+    public String redirectStateText() {
+        if (!isRedirectEnabled(redirectEnabledRaw)) {
+            return "OFF (mail goes to the real recipients)";
+        }
+        int n = parseAddressList(redirectToRaw).size();
+        return n == 0 ? "ON, fail-closed (no redirect target: all workflow mail is blocked)"
+                : "ON (all workflow mail is redirected to " + n + " test address(es))";
+    }
+
+    /** Short, address-free text for a fault reason. */
+    private static String shortReason(String text) {
+        if (text == null) {
+            return "";
+        }
+        String oneLine = text.replaceAll("[\\r\\n]+", " ").trim();
+        return oneLine.length() > 200 ? oneLine.substring(0, 200) + "..." : oneLine;
+    }
+
+    /**
+     * An SMTP exception (connect, timeout, authentication, relay rejection) is reported with the short ROOT error text
+     * only: no template, no reference (the FAILED-row fault carries those), so the same relay problem is one alert
+     * whichever mail ran into it.
+     */
+    /**
+     * The innermost error: Spring's MailSendException keeps the real SMTP error in its list of message exceptions and
+     * JavaMail chains with getNextException(), neither of which is getCause().
+     */
+    static Throwable rootOf(Throwable e) {
+        Throwable t = e;
+        for (int depth = 0; depth < 10; depth++) {
+            Throwable next = null;
+            if (t instanceof org.springframework.mail.MailSendException m && m.getMessageExceptions() != null
+                    && m.getMessageExceptions().length > 0) {
+                next = m.getMessageExceptions()[0];
+            } else if (t instanceof MessagingException me && me.getNextException() != null) {
+                next = me.getNextException();
+            } else if (t.getCause() != null && t.getCause() != t) {
+                next = t.getCause();
+            }
+            if (next == null) {
+                break;
+            }
+            t = next;
+        }
+        return t;
+    }
+
+    private void smtpFault(EmailRequest request, Exception e) {
+        if (reportable(request) && (e instanceof MessagingException || e instanceof org.springframework.mail.MailException)) {
+            Throwable root = rootOf(e);
+            fault(MailFault.of(MailFault.Type.SMTP_ERROR, null, null, null,
+                    shortReason(root.getClass().getSimpleName() + ": " + root.getMessage())));
+        }
+    }
+
     /**
      * Checks every To / CC / BCC address and keeps the valid ones, trimmed. One INFO line per skipped address says
      * which field it was in and why. A To list with no valid address but with valid CC addresses sends to those (they
@@ -145,6 +239,10 @@ public class EmailService {
                 skipped[0]++;
                 log.info("[EMAIL-RECIPIENT] skipped invalid {} address '{}' (template={} ref={}/{}): {}", field,
                         address, request.getTemplateCode(), request.getReferenceType(), request.getReferenceId(), why);
+                if (reportable(request)) {
+                    fault(new MailFault(MailFault.Type.INVALID_RECIPIENT, request.getTemplateCode(),
+                            request.getReferenceType(), request.getReferenceId(), field + ": " + why, address));
+                }
             }
         }
         return valid;
@@ -273,7 +371,8 @@ public class EmailService {
      * </ul>
      */
     private Delivery resolveDelivery(EmailRequest request, Screened screened) {
-        if (!isRedirectEnabled(redirectEnabledRaw)) {
+        // Alert / canary mail goes to the internal alert address and is never redirected.
+        if (request.isInternal() || !isRedirectEnabled(redirectEnabledRaw)) {
             return new Delivery(screened.to(), screened.cc(), screened.bcc(), request.getSubject(),
                     false, false);
         }
@@ -296,6 +395,10 @@ public class EmailService {
         log.warn("[EMAIL-REDIRECT] BLOCKED (redirect enabled, MAIL_REDIRECT_TO empty) - NOT sent: template={} "
                 + "to={} cc={} subject='{}'", request.getTemplateCode(), request.getTo(), request.getCc(),
                 request.getSubject());
+        if (reportable(request)) {
+            fault(MailFault.of(MailFault.Type.REDIRECT_BLOCKED, request.getTemplateCode(), request.getReferenceType(),
+                    request.getReferenceId(), "redirect is ON but MAIL_REDIRECT_TO has no valid target"));
+        }
         if (emailLog != null) {
             emailLog.setRetryCount(RETRY_LIMIT_REACHED);
             emailLog.setTriggeredBy(TRIGGERED_BY_REDIRECT_BLOCKED);
@@ -370,6 +473,10 @@ public class EmailService {
         if (template == null) {
             String error = "Email template not found: " + templateCode;
             log.error("[EMAIL] {} — email to {} (cc {}) NOT sent", error, toAddresses, ccAddresses);
+            fault(MailFault.of(MailFault.Type.TEMPLATE_MISSING, templateCode, referenceType, referenceId,
+                    "no email template with this code"));
+            fault(MailFault.of(MailFault.Type.SEND_FAILED, templateCode, referenceType, referenceId,
+                    "Email template not found"));
             persistLogSafely(EmailLog.builder()
                     .toAddress(toAddresses != null ? String.join(", ", toAddresses) : "")
                     .ccAddress(ccAddresses != null ? String.join(", ", ccAddresses) : null)
@@ -499,15 +606,13 @@ public class EmailService {
             return true;
 
         } catch (MessagingException e) {
-            log.error("Failed to send email [template={} to={} cc={} subject='{}']: {}",
-                    request.getTemplateCode(), request.getTo(), request.getCc(), request.getSubject(),
-                    e.getMessage(), e);
+            logSendFailure(request, "Failed to send email", e);
+            smtpFault(request, e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         } catch (Exception e) {
-            log.error("Unexpected error sending email [template={} to={} cc={} subject='{}']: {}",
-                    request.getTemplateCode(), request.getTo(), request.getCc(), request.getSubject(),
-                    e.getMessage(), e);
+            logSendFailure(request, "Unexpected error sending email", e);
+            smtpFault(request, e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         }
@@ -558,7 +663,7 @@ public class EmailService {
                 // log_sent_date is NOT NULL with no default (V20/V21: "Timestamp when email was
                 // sent/attempted"), so the PENDING row records the attempt time; markSent overwrites it.
                 .sentDate(LocalDateTime.now())
-                .triggeredBy("SYSTEM")
+                .triggeredBy(request.isInternal() ? "SYSTEM [ALERT]" : "SYSTEM")
                 .build();
     }
 
@@ -917,16 +1022,52 @@ public class EmailService {
             return true;
 
         } catch (MessagingException e) {
-            log.error("Failed to send email [template={} to={} subject='{}']: {}",
-                    request.getTemplateCode(), request.getTo(), request.getSubject(), e.getMessage(), e);
+            logSendFailure(request, "Failed to send email", e);
+            smtpFault(request, e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         } catch (Exception e) {
-            log.error("Unexpected error sending email [template={} to={} subject='{}']: {}",
-                    request.getTemplateCode(), request.getTo(), request.getSubject(), e.getMessage(), e);
+            logSendFailure(request, "Unexpected error sending email", e);
+            smtpFault(request, e);
             updateEmailLogAsFailed(emailLog, e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * The failure line, at ERROR as before. An alert / canary mail logs only a WARN here: the alerting writes the
+     * single ERROR line for an alert it could not send, so one outage never produces two.
+     */
+    private void logSendFailure(EmailRequest request, String what, Exception e) {
+        if (request.isInternal()) {
+            log.warn("{} [template={} subject='{}']: {}", what, request.getTemplateCode(), request.getSubject(),
+                    shortReason(e.getMessage()));
+            return;
+        }
+        log.error("{} [template={} to={} cc={} subject='{}']: {}", what, request.getTemplateCode(), request.getTo(),
+                request.getCc(), request.getSubject(), e.getMessage(), e);
+    }
+
+    /**
+     * Template send for the INTERNAL canary mail (internal address, redirect bypassed, no fault alerts).
+     * A missing template returns false and is NOT reported here (loop guard): the canary job reports it.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean sendInternalFromTemplate(String templateCode, Map<String, Object> variables, String toAddress) {
+        EmailTemplate template = emailTemplateRepository.findByCode(templateCode).orElse(null);
+        if (template == null) {
+            log.warn("[MAIL-ALERT] internal template {} not found", templateCode);
+            return false;
+        }
+        EmailRequest request = EmailRequest.builder()
+                .subject(replacePlaceholders(template.getSubject(), variables))
+                .body(replacePlaceholders(template.getBody(), variables))
+                .templateCode(templateCode)
+                .isHtml(isHtmlTemplate(template))
+                .internal(true)
+                .build();
+        request.addToRecipient(toAddress);
+        return sendEmail(request);
     }
 
     /** Marks the audit row FAILED. Never throws (the failure itself is already logged by the caller). */
@@ -935,6 +1076,11 @@ public class EmailService {
             emailLog.setStatus("FAILED");
             emailLog.setErrorMessage(errorMessage);
             persistLogSafely(emailLog);
+            if (!MailFault.isInternalTemplate(emailLog.getTemplateCode())
+                    && !"SYSTEM [ALERT]".equals(emailLog.getTriggeredBy())) {
+                fault(MailFault.of(MailFault.Type.SEND_FAILED, emailLog.getTemplateCode(), emailLog.getReferenceType(),
+                        emailLog.getReferenceId(), shortReason(errorMessage)));
+            }
         }
     }
 

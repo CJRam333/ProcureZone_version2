@@ -35,6 +35,13 @@ public class EmailRequest {
     private boolean logEmail = true;
 
     /**
+     * Mail-health alert / canary mail (internal address): bypasses the recipient redirect, never raises a fault
+     * alert itself (loop guard) and logs its own failure quietly. Always false for workflow mail.
+     */
+    @Builder.Default
+    private boolean internal = false;
+
+    /**
      * Add a TO recipient
      */
     public void addToRecipient(String email) {
