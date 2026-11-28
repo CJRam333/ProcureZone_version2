@@ -3854,3 +3854,25 @@ against `dd4403f`); the only routing change is ONE new authenticated route for t
   3. Dashboard numbers (compare with the tiles): `SELECT indent_status s, indent_approved_status a, indent_final_status f, indent_procurement_status p, COUNT(*) FROM tbl_indent_master GROUP BY 1,2,3,4;`
   4. Reports, department filter for creator-scoped roles: `SELECT indent_dept, COUNT(*) FROM tbl_indent_master GROUP BY indent_dept;` then run the report for one department as a Supervisor and compare.
   5. Mail rows: `SELECT log_id, log_template_code, log_status, log_reference_type, log_reference_id, log_sent_date FROM tbl_email_log WHERE log_template_code='ISSUE_NOTE_RM_APPROVED' ORDER BY log_id;` (compare log_sent_date with the Package C deploy time).
+
+### 2026-11-28 addendum: UAT round 2 real-flow verification DONE (supersedes "real-flow verification pending" above)
+Scratch DB `pz_round2_scratch` cloned from `seeds_indent_dq` (C: free 5.8 GB before, 5.6 GB after the drop; the scratch DB is dropped, `seeds_indent` and
+`seeds_indent_dq` unchanged: same sizes, same row counts). The real jar of `uat-round-2` (commit 46c547f) ran on port 8099 against it (Flyway applied V61-V63) with
+throwaway users 9001-9012 and a LOCAL SMTP sink (127.0.0.1:2525), so no mail left the machine. Scripts are in the session scratchpad, not in the repo.
+- **Main run, 200 of 200 checks.** Picker: 683 rows for an empty search (old query 691), no duplicate material+company for any of 11 terms, BEP-CRY-COMBO-KIT 6 rows (was 10)
+  with stock summed over plants, BEP-STRIP-RR-CP4EP one row per company, BPW-DEEPWEL-SQUARE once, ranking tiers never go up for 6 terms, `%` and `_` literal, Inventory stock view
+  still per plant (10 rows) and its export works, the company chosen in the picker is what the indent and the issue note store. Dashboard: tile = list for 7 users at baseline and
+  after the whole journey; draft, rejected, PO-released and issued documents are never counted; raiser "mine" shows the holder at each step (RM, HOD, Procurement, Stores); RM, HOD,
+  RM-issue-note and Stores tiles equal the approval pages' own lists; admin tiles are not clickable and have no list; a tile that is not yours is a 404. Reports: every filter
+  (department, From, To, status) for RM, raiser and admin, indents and issue notes, equals the expected rows computed straight from the DB; CSV (with BOM) and Excel downloads
+  hold exactly the filtered rows for all three roles; the RM's file holds only own + direct reports' indents; a download without a token is refused. All 10 workflow mails written
+  in the run carry the document reference.
+- **Mail, redirect ON, 11 of 11:** with 2 of 7 Procurement accounts being plain usernames the mail went out SENT, delivered only to the redirect address, the subject lists the 5 valid
+  real recipients only, the audit row keeps all 7, `SYSTEM [REDIRECTED]`. **Redirect OFF, 12 of 12:** SMTP received exactly the 5 valid addresses and no invalid one; one INFO line per
+  skipped address with field and reason; with all recipients invalid the row is FAILED "no valid recipient" and SMTP got nothing; the approval succeeded both times.
+  **SMTP down, 2 of 2:** approvals still succeed and the mails are recorded FAILED.
+- **Not driven in a browser:** the picker's debounce / stale-list behaviour (S9) and the on-screen company line (S11), the dashboard and report pages, and the download button are covered by
+  unit tests, `tsc -b` and `vite build`, and their API calls were exercised above, but no browser was driven.
+- **Final verification on the committed tree:** `mvn test` 260 tests, 1 failure (the known `AuthControllerIntegrationTest`); `tsc -b` and `vite build` pass; Node tests 15/15;
+  `IndentApprovalGuard`, `IssueNoteApprovalGuard`, `SecurityConfig`, `ProtectedRoute` have no diff against `dd4403f`.
+- **Script findings (not code faults):** the RM-issue-note and Stores queue endpoints report `totalItems`, the report endpoints `totalElements` (both existing).
