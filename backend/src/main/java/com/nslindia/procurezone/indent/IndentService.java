@@ -73,6 +73,9 @@ public class IndentService {
                 8, "Completed"
         );
 
+        /** Display label of a saved, not yet submitted indent (see displayStatusFor). */
+        static final String DRAFT_LABEL = "Draft";
+
         private String resolveStatusLabel(IndentStatus status) {
                 if (status == null || status.getId() == null) return null;
                 return SPRING_STATUS_LABELS.getOrDefault(status.getId(), status.getName());
@@ -144,6 +147,13 @@ public class IndentService {
          * Every other state returns exactly what deriveDisplayStatus returns.
          */
         static String displayStatusFor(Indent indent) {
+                // A saved-but-not-submitted indent is a Draft. Checked FIRST: its three workflow columns are
+                // (1,1,1), identical to a submitted indent waiting for the RM, so deriveDisplayStatus alone
+                // would call it "Pending RM Approval". The definition is the guard's own (status 1 with
+                // approved, final and procurement all 1), so the label and the approval queues cannot disagree.
+                if (IndentApprovalGuard.stageOf(indent) == IndentApprovalGuard.Stage.DRAFT) {
+                        return DRAFT_LABEL;
+                }
                 Integer approvedId = indent.getApprovedStatus() != null ? indent.getApprovedStatus().getId() : null;
                 Integer finalId = indent.getFinalStatus() != null ? indent.getFinalStatus().getId() : null;
                 Integer procurementId = indent.getProcurementStatus() != null ? indent.getProcurementStatus().getId() : null;

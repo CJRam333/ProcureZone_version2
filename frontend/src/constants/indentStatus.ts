@@ -10,6 +10,7 @@
 
 export const INDENT_STATUS_COLORS: Record<string, string> = {
   // Regular indent statuses (three-column compound logic)
+  'Draft':                'secondary',    // grey — saved, not yet submitted (indent_status=1, approved/final/procurement all 1)
   'Pending':              'warning',      // amber (approvedStatus null)
   'Pending RM Approval':  'warning',      // amber (approvedStatus=1) — same stage as Pending
   'In Procurement':       'indigo',       // legacy finalStatus=5 edge — shares indigo with plant-only DEO Approved (never co-occur)
