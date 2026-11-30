@@ -20,7 +20,8 @@ import { FaPlus, FaTrash, FaSave, FaPaperPlane, FaArrowLeft, FaSearch } from 're
 import { PageHeader, LoadingSpinner } from '../../components/common';
 import { issueNotesApi, materialsApi, getErrorMessage } from '../../api';
 import type { MaterialPickerItem } from '../../api/materials';
-import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import { isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import MaterialCard from '../../components/common/MaterialCard';
 import { QUANTITY_INPUT_PROPS, QUANTITY_MAX, wholeQuantitySchema } from '../../utils/quantity';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -28,6 +29,7 @@ import { useAuth } from '../../contexts/AuthContext';
 const issueNoteLineItemSchema = z.object({
   materialId: z.number().min(1, 'Material is required'),
   materialCode: z.string().optional(),
+  materialName: z.string().optional(),
   materialDescription: z.string().optional(),
   quantity: wholeQuantitySchema,
   purpose: z.string().optional(),
@@ -88,7 +90,7 @@ const IssueNoteFormPage: React.FC = () => {
       plantId: 0,
       purpose: '',
       comments: '',
-      lineItems: [{ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' }],
+      lineItems: [{ materialId: 0, materialCode: '', materialName: '', materialDescription: '', quantity: 1, purpose: '' }],
     },
   });
 
@@ -177,11 +179,14 @@ const IssueNoteFormPage: React.FC = () => {
         comments: existingIssueNote.comments || '',
         lineItems: existingIssueNote.details?.map((item) => ({
           materialId: item.materialId,
-          materialCode: '', // Will need to fetch material details separately
-          materialDescription: '',
+          // The detail response already carries the material's code, name and description; without them an edited
+          // draft showed an empty search box on every line instead of the material.
+          materialCode: item.materialCode || '',
+          materialName: item.materialName || '',
+          materialDescription: item.materialDescription || '',
           quantity: Number(item.quantity) || 1,
           purpose: item.purpose || '',
-        })) || [{ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' }],
+        })) || [{ materialId: 0, materialCode: '', materialName: '', materialDescription: '', quantity: 1, purpose: '' }],
       });
       // Repopulate the per-line company map from the captured companyId so editing a draft doesn't
       // drop the selected company (the update path rebuilds details from the submitted payload).
@@ -306,7 +311,10 @@ const IssueNoteFormPage: React.FC = () => {
   const selectMaterial = (item: MaterialPickerItem, index: number) => {
     setValue(`lineItems.${index}.materialId`, item.materialId, { shouldDirty: true, shouldValidate: true });
     setValue(`lineItems.${index}.materialCode`, item.materialCode, { shouldDirty: true });
-    setValue(`lineItems.${index}.materialDescription`, item.materialName || '', { shouldDirty: true });
+    // Keep the NAME and the DESCRIPTION as two separate fields. This line used to store the name in
+    // materialDescription and drop item.materialDescription, so the selected line never showed the real description.
+    setValue(`lineItems.${index}.materialName`, item.materialName || '', { shouldDirty: true });
+    setValue(`lineItems.${index}.materialDescription`, item.materialDescription || '', { shouldDirty: true });
     setShowMaterialSearch(false);
     setMaterialSearch('');
     setSelectedItemIndex(null);
@@ -368,7 +376,7 @@ const IssueNoteFormPage: React.FC = () => {
               variant="primary"
               size="sm"
               onClick={() =>
-                append({ materialId: 0, materialCode: '', materialDescription: '', quantity: 1, purpose: '' })
+                append({ materialId: 0, materialCode: '', materialName: '', materialDescription: '', quantity: 1, purpose: '' })
               }
             >
               <FaPlus className="me-1" /> Add Item
@@ -394,27 +402,17 @@ const IssueNoteFormPage: React.FC = () => {
                           {watchLineItems[index]?.materialCode ? (
                             <div className="d-flex align-items-center gap-2">
                               <div className="flex-grow-1">
-                                <div className="fw-medium">{watchLineItems[index].materialCode}</div>
-                                <small className="text-muted">
-                                  {watchLineItems[index].materialDescription}
-                                </small>
-                                {itemCompanyMap[index] && (
-                                  <small className="text-muted d-block">
-                                    {companyLabel(itemCompanyMap[index])}
-                                  </small>
-                                )}
-                                {stockByIndex[index] !== undefined && (
-                                  <small
-                                    className={`d-block fw-medium mt-1 ${
-                                      stockByIndex[index] !== null && (stockByIndex[index] ?? 0) > 0
-                                        ? 'text-success'
-                                        : 'text-danger'
-                                    }`}
-                                  >
-                                    Avail:{' '}
-                                    {stockByIndex[index] !== null ? stockByIndex[index] : 'N/A'}
-                                  </small>
-                                )}
+                                <MaterialCard
+                                  material={{
+                                    materialCode: watchLineItems[index].materialCode,
+                                    materialName: watchLineItems[index].materialName,
+                                    materialDescription: watchLineItems[index].materialDescription,
+                                    companyName: itemCompanyMap[index]?.companyName,
+                                    stockQuantity: stockByIndex[index] !== undefined
+                                      ? stockByIndex[index]
+                                      : itemCompanyMap[index]?.stock,
+                                  }}
+                                />
                               </div>
                               <Button
                                 variant="link"
@@ -423,6 +421,7 @@ const IssueNoteFormPage: React.FC = () => {
                                 onClick={() => {
                                   setValue(`lineItems.${index}.materialId`, 0);
                                   setValue(`lineItems.${index}.materialCode`, '');
+                                  setValue(`lineItems.${index}.materialName`, '');
                                   setValue(`lineItems.${index}.materialDescription`, '');
                                 }}
                               >
@@ -501,18 +500,10 @@ const IssueNoteFormPage: React.FC = () => {
                                     onMouseOver={(e) => { if (!outOfStock) e.currentTarget.style.backgroundColor = '#e9ecef'; }}
                                     onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'white'; }}
                                   >
-                                    <div className="fw-semibold text-primary">
-                                      {item.materialName}
-                                      {outOfStock && <Badge bg="secondary" className="ms-2">Out of stock</Badge>}
+                                    <div className="d-flex justify-content-between align-items-start gap-2">
+                                      <MaterialCard material={item} />
+                                      {outOfStock && <Badge bg="secondary" className="flex-shrink-0">Out of stock</Badge>}
                                     </div>
-                                    {item.materialDescription && (
-                                      <small className="text-muted d-block" style={{ lineHeight: 1.3 }}>
-                                        {item.materialDescription}
-                                      </small>
-                                    )}
-                                    <small className="text-muted d-block">
-                                      Company: <strong>{companyLabel(item)}</strong> | Stock: <span className={outOfStock ? 'text-danger fw-medium' : 'text-success fw-medium'}>{item.stockQuantity ?? 0}</span>
-                                    </small>
                                   </div>
                                   );
                                 })

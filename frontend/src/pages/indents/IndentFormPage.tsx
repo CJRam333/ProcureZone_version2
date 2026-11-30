@@ -20,7 +20,8 @@ import { PageHeader, LoadingSpinner } from '../../components/common';
 import { indentsApi, materialsApi, uomApi, companiesApi, departmentsApi, plantsApi, sectionsApi, getErrorMessage } from '../../api';
 import type { IndentFormMeta } from '../../api/indents';
 import type { MaterialPickerItem } from '../../api/materials';
-import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import { isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import MaterialCard from '../../components/common/MaterialCard';
 import { QUANTITY_INPUT_PROPS, QUANTITY_MAX, wholeQuantitySchema } from '../../utils/quantity';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -28,6 +29,7 @@ import { useAuth } from '../../contexts/AuthContext';
 const indentItemSchema = z.object({
   materialId: z.number().min(1, 'Material is required'),
   materialCode: z.string().optional(),
+  materialName: z.string().optional(),
   materialDescription: z.string().optional(),
   uomId: z.number().min(1, 'UOM is required'),
   uomCode: z.string().optional(),
@@ -96,7 +98,7 @@ const IndentFormPage: React.FC = () => {
       plantId: user?.plantId || 0,
       comments: '',
       deliveryDate: '',
-      items: [{ materialId: 0, materialCode: '', materialDescription: '', uomId: 0, uomCode: '', requestedQuantity: 1, estimatedRate: 0, remarks: '', vendor: '' }],
+      items: [{ materialId: 0, materialCode: '', materialName: '', materialDescription: '', uomId: 0, uomCode: '', requestedQuantity: 1, estimatedRate: 0, remarks: '', vendor: '' }],
     },
   });
 
@@ -243,7 +245,8 @@ const IndentFormPage: React.FC = () => {
         items: detailItems.map((item: any) => ({
           materialId: item.materialId,
           materialCode: item.materialCode,
-          materialDescription: item.materialName || item.materialDescription || '',
+          materialName: item.materialName || '',
+          materialDescription: item.materialDescription || '',
           uomId: item.unitOfMeasureId || item.unitOfMeasureId || 0,
           uomCode: item.unitOfMeasureCode || item.uomCode || '',
           requestedQuantity: Number(item.quantity) || 1,
@@ -373,7 +376,10 @@ const IndentFormPage: React.FC = () => {
   const selectMaterial = (item: MaterialPickerItem, index: number) => {
     setValue(`items.${index}.materialId`, item.materialId, { shouldDirty: true, shouldValidate: true });
     setValue(`items.${index}.materialCode`, item.materialCode, { shouldDirty: true });
-    setValue(`items.${index}.materialDescription`, item.materialName || '', { shouldDirty: true });
+    // Keep the NAME and the DESCRIPTION as two separate fields. This line used to store the name in
+    // materialDescription and drop item.materialDescription, so the selected line never showed the real description.
+    setValue(`items.${index}.materialName`, item.materialName || '', { shouldDirty: true });
+    setValue(`items.${index}.materialDescription`, item.materialDescription || '', { shouldDirty: true });
     setShowMaterialSearch(false);
     setMaterialSearch('');
     setSelectedItemIndex(null);
@@ -445,7 +451,7 @@ const IndentFormPage: React.FC = () => {
               variant="success"
               size="sm"
               onClick={() =>
-                append({ materialId: 0, materialCode: '', materialDescription: '', uomId: 0, uomCode: '', requestedQuantity: 1, estimatedRate: 0, remarks: '', vendor: '' })
+                append({ materialId: 0, materialCode: '', materialName: '', materialDescription: '', uomId: 0, uomCode: '', requestedQuantity: 1, estimatedRate: 0, remarks: '', vendor: '' })
               }
             >
               <FaPlus className="me-1" /> Add Item
@@ -474,29 +480,17 @@ const IndentFormPage: React.FC = () => {
                           {watchItems[index]?.materialCode ? (
                             <div className="d-flex align-items-center gap-2 p-2 bg-light rounded border">
                               <div className="flex-grow-1">
-                                <div className="fw-semibold text-primary">
-                                  {watchItems[index].materialCode}
-                                </div>
-                                <small className="text-muted d-block" style={{ lineHeight: 1.3 }}>
-                                  {watchItems[index].materialDescription}
-                                </small>
-                                {itemCompanyMap[index] && (
-                                  <small className="text-muted d-block" style={{ lineHeight: 1.3 }}>
-                                    {companyLabel(itemCompanyMap[index])}
-                                  </small>
-                                )}
-                                {stockByIndex[index] !== undefined && (
-                                  <small
-                                    className={`d-block fw-medium mt-1 ${
-                                      stockByIndex[index] !== null && (stockByIndex[index] ?? 0) > 0
-                                        ? 'text-success'
-                                        : 'text-danger'
-                                    }`}
-                                  >
-                                    Stock:{' '}
-                                    {stockByIndex[index] !== null ? stockByIndex[index] : 'N/A'}
-                                  </small>
-                                )}
+                                <MaterialCard
+                                  material={{
+                                    materialCode: watchItems[index].materialCode,
+                                    materialName: watchItems[index].materialName,
+                                    materialDescription: watchItems[index].materialDescription,
+                                    companyName: itemCompanyMap[index]?.companyName,
+                                    stockQuantity: stockByIndex[index] !== undefined
+                                      ? stockByIndex[index]
+                                      : itemCompanyMap[index]?.stock,
+                                  }}
+                                />
                               </div>
                               <Button
                                 variant="outline-danger"
@@ -505,6 +499,7 @@ const IndentFormPage: React.FC = () => {
                                 onClick={() => {
                                   setValue(`items.${index}.materialId`, 0);
                                   setValue(`items.${index}.materialCode`, '');
+                                  setValue(`items.${index}.materialName`, '');
                                   setValue(`items.${index}.materialDescription`, '');
                                   setValue(`items.${index}.uomId`, 0);
                                   setValue(`items.${index}.uomCode`, '');
@@ -563,7 +558,6 @@ const IndentFormPage: React.FC = () => {
                               )}
                               {dropdownMaterials && dropdownMaterials.length > 0 ? (
                                 dropdownMaterials.map((item) => {
-                                  const stock = item.stockQuantity !== null ? item.stockQuantity : 0;
                                   return (
                                     <div
                                       key={pickerRowKey(item)}
@@ -577,15 +571,7 @@ const IndentFormPage: React.FC = () => {
                                       onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#e9ecef'; }}
                                       onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'white'; }}
                                     >
-                                      <div className="fw-semibold text-primary">{item.materialName}</div>
-                                      {item.materialDescription && (
-                                        <small className="text-muted d-block" style={{ lineHeight: 1.3 }}>
-                                          {item.materialDescription}
-                                        </small>
-                                      )}
-                                      <small className="text-muted d-block">
-                                        Company: <strong>{companyLabel(item)}</strong> | Stock: <span className={Number(stock) > 0 ? 'text-success fw-medium' : 'text-danger fw-medium'}>{stock}</span>
-                                      </small>
+                                      <MaterialCard material={item} />
                                     </div>
                                   );
                                 })
