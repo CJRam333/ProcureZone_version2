@@ -32,6 +32,7 @@ import {
 import { PageHeader, LoadingSpinner } from '../../components/common';
 import { issueNotesApi, getErrorMessage } from '../../api';
 import { useAuth } from '../../contexts/AuthContext';
+import { QUANTITY_INPUT_PROPS, QUANTITY_MAX, firstQuantityError, quantityError } from '../../utils/quantity';
 import { INDENT_STATUS_COLORS } from '../../constants/indentStatus';
 
 // Friendly labels for quantity-history stage codes (issue notes only carry 'RM').
@@ -196,6 +197,10 @@ const IssueNoteDetailPage: React.FC = () => {
   const canIssue = issueNote.canIssue === true;
 
   const details = issueNote.details ?? [];
+
+  // Owner rule 2026-11-29: the RM adjust boxes take whole numbers of at least 1. The edited values are only sent
+  // on the RM turn (see rmApproveMutation), so only then can they block the Approve button.
+  const approveQtyError = canRmAct ? firstQuantityError(Object.values(qtyEdits)) : null;
 
   return (
     <div>
@@ -370,15 +375,18 @@ const IssueNoteDetailPage: React.FC = () => {
                                       <Form.Control
                                         type="number"
                                         size="sm"
-                                        min={0.01}
-                                        max={99999}
+                                        {...QUANTITY_INPUT_PROPS}
+                                        max={QUANTITY_MAX}
                                         value={qtyEdits[item.id] ?? effectiveQty}
                                         onChange={(e) =>
                                           setQtyEdits((prev) => ({ ...prev, [item.id]: Number(e.target.value) }))
                                         }
+                                        isInvalid={!!quantityError(qtyEdits[item.id] ?? effectiveQty)}
                                         style={{ width: 90, textAlign: 'right' }}
                                       />
-                                      <small className="text-muted">max: {qty}</small>
+                                      {quantityError(qtyEdits[item.id] ?? effectiveQty)
+                                        ? <small className="text-danger">{quantityError(qtyEdits[item.id] ?? effectiveQty)}</small>
+                                        : <small className="text-muted">max: {qty}</small>}
                                     </div>
                                   ) : withEdit(rmDisplay, rmEdit)}
                                 </td>
@@ -552,6 +560,9 @@ const IssueNoteDetailPage: React.FC = () => {
               placeholder="Add any comments..."
             />
           </Form.Group>
+          {approveQtyError && (
+            <Alert variant="danger" className="mt-3 mb-0 py-2">{approveQtyError}. Correct the quantity box on the line first.</Alert>
+          )}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={() => setShowApproveModal(false)}>
@@ -560,7 +571,7 @@ const IssueNoteDetailPage: React.FC = () => {
           <Button
             variant="success"
             onClick={() => rmApproveMutation.mutate()}
-            disabled={rmApproveMutation.isPending}
+            disabled={rmApproveMutation.isPending || !!approveQtyError}
           >
             {rmApproveMutation.isPending && (
               <Spinner as="span" animation="border" size="sm" className="me-2" />

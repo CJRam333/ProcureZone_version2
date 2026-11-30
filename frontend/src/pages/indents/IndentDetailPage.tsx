@@ -28,6 +28,7 @@ import {
   FaFileAlt,
   FaHistory,
 } from 'react-icons/fa';
+import { QUANTITY_INPUT_PROPS, firstQuantityError, quantityError } from '../../utils/quantity';
 import { PageHeader, LoadingSpinner } from '../../components/common';
 import { indentsApi, getErrorMessage } from '../../api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -235,6 +236,11 @@ const IndentDetailPage: React.FC = () => {
 
   // Get details array — backend IndentResponse uses 'details' (canonical)
   const details = indent.details ?? [];
+
+  // Owner rule 2026-11-29: the RM / HOD adjust boxes take whole numbers of at least 1. The edited values are only
+  // sent on the RM and HOD turns (see approveMutation), so only then can they block the Approve button.
+  const adjustingQuantities = indent.workflowStage === 'RM' || indent.workflowStage === 'HOD';
+  const approveQtyError = adjustingQuantities ? firstQuantityError(Object.values(qtyEdits)) : null;
 
   // Calculate total value from details
   const totalValue = details.reduce(
@@ -547,22 +553,28 @@ const IndentDetailPage: React.FC = () => {
                                 <span>{value}</span>
                               );
                             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            const qtyInput = (max: number) => (
-                              <div className="d-flex flex-column align-items-end">
-                                <Form.Control
-                                  type="number"
-                                  size="sm"
-                                  min={0.01}
-                                  max={max}
-                                  value={qtyEdits[item.id] ?? effectiveQty}
-                                  onChange={(e) =>
-                                    setQtyEdits((prev) => ({ ...prev, [item.id]: Number(e.target.value) }))
-                                  }
-                                  style={{ width: 90, textAlign: 'right' }}
-                                />
-                                <small className="text-muted">max: {max}</small>
-                              </div>
-                            );
+                            const qtyInput = (max: number) => {
+                              const boxError = quantityError(qtyEdits[item.id] ?? effectiveQty);
+                              return (
+                                <div className="d-flex flex-column align-items-end">
+                                  <Form.Control
+                                    type="number"
+                                    size="sm"
+                                    {...QUANTITY_INPUT_PROPS}
+                                    max={max}
+                                    value={qtyEdits[item.id] ?? effectiveQty}
+                                    onChange={(e) =>
+                                      setQtyEdits((prev) => ({ ...prev, [item.id]: Number(e.target.value) }))
+                                    }
+                                    isInvalid={!!boxError}
+                                    style={{ width: 90, textAlign: 'right' }}
+                                  />
+                                  {boxError
+                                    ? <small className="text-danger">{boxError}</small>
+                                    : <small className="text-muted">max: {max}</small>}
+                                </div>
+                              );
+                            };
                             return (
                               <tr key={item.id || index}>
                                 <td>{index + 1}</td>
@@ -758,13 +770,16 @@ const IndentDetailPage: React.FC = () => {
               placeholder="Add any comments..."
             />
           </Form.Group>
+          {approveQtyError && (
+            <Alert variant="danger" className="mt-3 mb-0 py-2">{approveQtyError}. Correct the quantity box on the line first.</Alert>
+          )}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={() => setShowApproveModal(false)}>Cancel</Button>
           <Button
             variant="success"
             onClick={() => approveMutation.mutate()}
-            disabled={approveMutation.isPending}
+            disabled={approveMutation.isPending || !!approveQtyError}
           >
             {approveMutation.isPending && <Spinner as="span" animation="border" size="sm" className="me-2" />}
             Approve

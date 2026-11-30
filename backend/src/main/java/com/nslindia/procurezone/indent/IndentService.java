@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.nslindia.procurezone.audit.AuditService;
 import com.nslindia.procurezone.common.exception.ResourceNotFoundException;
+import com.nslindia.procurezone.common.validation.WholeQuantity;
 import com.nslindia.procurezone.identity.Employee;
 import com.nslindia.procurezone.repository.EmployeeReportingRepository;
 import com.nslindia.procurezone.identity.EmployeeRepository;
@@ -248,10 +249,35 @@ public class IndentService {
         }
 
         /**
+         * Owner rule 2026-11-29: every submitted line quantity is a whole number of at least 1. Checked BEFORE
+         * anything is saved or cleared, so a bad line leaves the indent exactly as it was. The RM / dept
+         * quantities on a request are optional and only checked when present.
+         */
+        private static void requireWholeQuantities(List<IndentDetailRequest> details) {
+                if (details == null) {
+                        return;
+                }
+                int line = 0;
+                for (IndentDetailRequest d : details) {
+                        line++;
+                        String where = "line " + line;
+                        WholeQuantity.require(d.quantity(), "Quantity", where);
+                        if (d.rmQuantity() != null) {
+                                WholeQuantity.require(d.rmQuantity(), "RM quantity", where);
+                        }
+                        if (d.deptQuantity() != null) {
+                                WholeQuantity.require(d.deptQuantity(), "Dept quantity", where);
+                        }
+                }
+        }
+
+        /**
          * Create a new indent with details
          */
         public IndentResponse createIndent(CreateIndentRequest request, String username) {
                 logger.info("Creating indent for user: {}", username);
+
+                requireWholeQuantities(request.details());
 
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
@@ -633,6 +659,8 @@ public class IndentService {
                                         "Only draft indents can be updated. Current status: "
                                                         + indent.getStatus().getName());
                 }
+
+                requireWholeQuantities(request.details());
 
                 Employee currentUser = employeeRepository.findByEmail(username)
                                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
@@ -1053,6 +1081,8 @@ public class IndentService {
 
                                 // Sanity bound only (business decision: monotonic-decrease limit removed):
                                 // 0 < rmQuantity <= 99999. RM may increase or decrease freely, but not to zero.
+                                // Whole number >= 1 (owner rule 2026-11-29) is checked first.
+                                WholeQuantity.require(adj.rmQuantity(), "RM quantity", "line item " + adj.detailId());
                                 if (adj.rmQuantity().signum() <= 0
                                                 || adj.rmQuantity().compareTo(MAX_QUANTITY) > 0) {
                                         throw new IllegalArgumentException(
@@ -1219,6 +1249,8 @@ public class IndentService {
 
                                 // Sanity bound only (business decision: monotonic-decrease limit removed):
                                 // 0 < deptQuantity <= 99999. DeptHead may increase or decrease freely, but not to zero.
+                                // Whole number >= 1 (owner rule 2026-11-29) is checked first.
+                                WholeQuantity.require(adj.deptQuantity(), "Dept quantity", "line item " + adj.detailId());
                                 if (adj.deptQuantity().signum() <= 0
                                                 || adj.deptQuantity().compareTo(MAX_QUANTITY) > 0) {
                                         throw new IllegalArgumentException(

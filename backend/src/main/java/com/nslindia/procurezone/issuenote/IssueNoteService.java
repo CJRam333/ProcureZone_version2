@@ -3,6 +3,7 @@ package com.nslindia.procurezone.issuenote;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nslindia.procurezone.audit.AuditService;
 import com.nslindia.procurezone.common.exception.ResourceNotFoundException;
+import com.nslindia.procurezone.common.validation.WholeQuantity;
 import com.nslindia.procurezone.identity.Employee;
 import com.nslindia.procurezone.identity.EmployeeRepository;
 import com.nslindia.procurezone.mapping.CompanyPlantMaterialMapRepository;
@@ -159,6 +160,14 @@ public class IssueNoteService {
                 .lastModifiedBy(userId)
                 .build();
 
+        // Owner rule 2026-11-29: every line quantity is a whole number of at least 1. Checked before any
+        // save, so a bad line fails fast with a 400 and creates nothing.
+        int lineNo = 0;
+        for (var lineItem : request.lineItems()) {
+            lineNo++;
+            WholeQuantity.require(lineItem.quantity(), "Quantity", "line " + lineNo);
+        }
+
         // 0-stock guard (2026-08-13): a material with ZERO balance in stores cannot be raised on a
         // NEW issue note. This is a NARROW check (available == 0 → blocked) and is DISTINCT from the
         // 2026-07-27 removal of the over-request cap: a material with stock > 0 may STILL be requested
@@ -294,6 +303,8 @@ public class IssueNoteService {
 
                 // Sanity bound only (business decision: monotonic-decrease limit removed):
                 // 0 < rmQuantity <= 99999. RM may increase or decrease freely, but not to zero.
+                // Whole number >= 1 (owner rule 2026-11-29) is checked first.
+                WholeQuantity.require(item.rmQuantity(), "RM quantity", "line item " + item.detailId());
                 if (item.rmQuantity().signum() <= 0
                         || item.rmQuantity().compareTo(MAX_QUANTITY) > 0) {
                     throw new IllegalArgumentException(String.format(

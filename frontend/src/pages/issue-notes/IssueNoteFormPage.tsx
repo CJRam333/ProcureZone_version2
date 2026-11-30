@@ -21,6 +21,7 @@ import { PageHeader, LoadingSpinner } from '../../components/common';
 import { issueNotesApi, materialsApi, getErrorMessage } from '../../api';
 import type { MaterialPickerItem } from '../../api/materials';
 import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import { QUANTITY_INPUT_PROPS, QUANTITY_MAX, wholeQuantitySchema } from '../../utils/quantity';
 import { useAuth } from '../../contexts/AuthContext';
 
 // Validation schema - updated to match backend DTO
@@ -28,7 +29,7 @@ const issueNoteLineItemSchema = z.object({
   materialId: z.number().min(1, 'Material is required'),
   materialCode: z.string().optional(),
   materialDescription: z.string().optional(),
-  quantity: z.number().min(0.01, 'Quantity must be greater than 0').max(99999, 'Quantity cannot exceed 99999'),
+  quantity: wholeQuantitySchema,
   purpose: z.string().optional(),
 });
 
@@ -348,7 +349,7 @@ const IssueNoteFormPage: React.FC = () => {
         </Alert>
       )}
 
-      <Form onSubmit={handleSubmit(onSubmit)}>
+      <Form noValidate onSubmit={handleSubmit(onSubmit)}>
         {/* Minimal reference line — company/department/plant/section are captured server-side
             from the employee record, so no dropdowns here. Just show FY, date and the next number. */}
         {!isEdit && metaData && (
@@ -534,9 +535,8 @@ const IssueNoteFormPage: React.FC = () => {
                       <td>
                         <Form.Control
                           type="number"
-                          step="0.01"
-                          min={0.01}
-                          max={99999}
+                          {...QUANTITY_INPUT_PROPS}
+                          max={QUANTITY_MAX}
                           {...register(`lineItems.${index}.quantity`, { valueAsNumber: true })}
                           isInvalid={!!errors.lineItems?.[index]?.quantity}
                         />

@@ -21,6 +21,7 @@ import { indentsApi, materialsApi, uomApi, companiesApi, departmentsApi, plantsA
 import type { IndentFormMeta } from '../../api/indents';
 import type { MaterialPickerItem } from '../../api/materials';
 import { companyLabel, isResultForCurrentTerm, pickerRowKey } from '../../utils/materialPicker';
+import { QUANTITY_INPUT_PROPS, QUANTITY_MAX, wholeQuantitySchema } from '../../utils/quantity';
 import { useAuth } from '../../contexts/AuthContext';
 
 // Validation schema
@@ -30,7 +31,7 @@ const indentItemSchema = z.object({
   materialDescription: z.string().optional(),
   uomId: z.number().min(1, 'UOM is required'),
   uomCode: z.string().optional(),
-  requestedQuantity: z.number().min(0.01, 'Quantity must be greater than 0').max(99999, 'Quantity cannot exceed 99999'),
+  requestedQuantity: wholeQuantitySchema,
   estimatedRate: z.number().min(0).optional(),
   remarks: z.string().optional(),
   vendor: z.string().optional(),
@@ -422,7 +423,7 @@ const IndentFormPage: React.FC = () => {
         </Alert>
       )}
 
-      <Form onSubmit={handleSubmit(onSubmit)}>
+      <Form noValidate onSubmit={handleSubmit(onSubmit)}>
         {/* Minimal reference line — company/department/plant/section are captured server-side
             from the employee record, so no dropdowns here. Just show FY, date and the next number. */}
         {!isEdit && formMeta && (
@@ -633,14 +634,18 @@ const IndentFormPage: React.FC = () => {
                       <td>
                         <Form.Control
                           type="number"
-                          step="0.01"
-                          min={0.01}
-                          max={99999}
+                          {...QUANTITY_INPUT_PROPS}
+                          max={QUANTITY_MAX}
                           size="sm"
                           className="text-center"
                           {...register(`items.${index}.requestedQuantity`, { valueAsNumber: true })}
                           isInvalid={!!errors.items?.[index]?.requestedQuantity}
                         />
+                        {errors.items?.[index]?.requestedQuantity && (
+                          <div className="text-danger small mt-1">
+                            {errors.items[index].requestedQuantity?.message}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <Form.Control
